@@ -1,0 +1,204 @@
+import Foundation
+import GRDB
+
+public enum LibraryPaths {
+    /// `GLIR_LIBRARY_ROOT` overrides the location (used for testing with a throwaway library).
+    public static var root: URL {
+        if let p = ProcessInfo.processInfo.environment["GLIR_LIBRARY_ROOT"], !p.isEmpty {
+            return URL(fileURLWithPath: p, isDirectory: true)
+        }
+        return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Music/Glir", isDirectory: true)
+    }
+    public static var media: URL { root.appendingPathComponent("Media", isDirectory: true) }
+    public static var database: URL { root.appendingPathComponent("Glir Library.sqlite") }
+
+    /// Stable identity of this library, recorded on devices it syncs so another library
+    /// can't silently replace a device's music.
+    public static var libraryID: String {
+        let u = root.appendingPathComponent(".library-id")
+        if let s = try? String(contentsOf: u, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines), !s.isEmpty { return s }
+        let id = UUID().uuidString
+        try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try? id.write(to: u, atomically: true, encoding: .utf8)
+        return id
+    }
+
+    public static func ensureExists() throws {
+        migrateFromCrate()
+        try FileManager.default.createDirectory(at: media, withIntermediateDirectories: true)
+    }
+
+    /// One-time move of a library created when the app was called Crate (~/Music/Crate).
+    public static func migrateFromCrate() {
+        guard ProcessInfo.processInfo.environment["GLIR_LIBRARY_ROOT"] == nil else { return }
+        let fm = FileManager.default
+        let old = fm.homeDirectoryForCurrentUser.appendingPathComponent("Music/Crate", isDirectory: true)
+        if !fm.fileExists(atPath: root.path), fm.fileExists(atPath: old.path) {
+            try? fm.moveItem(at: old, to: root)
+        }
+        for suffix in ["", "-wal", "-shm"] {
+            let o = root.appendingPathComponent("Crate Library.sqlite" + suffix)
+            let n = root.appendingPathComponent("Glir Library.sqlite" + suffix)
+            if fm.fileExists(atPath: o.path), !fm.fileExists(atPath: n.path) { try? fm.moveItem(at: o, to: n) }
+        }
+    }
+}
+
+/// SQLite-backed library. Thread-safe (DatabaseQueue serializes access).
+public final class LibraryDatabase: @unchecked Sendable {
+    public let dbQueue: DatabaseQueue
+
+    public init(url: URL) throws {
+        var config = Configuration()
+        config.foreignKeysEnabled = true
+        dbQueue = try DatabaseQueue(path: url.path, configuration: config)
+        try Self.migrator.migrate(dbQueue)
+    }
+
+    /// In-memory database, for tests.
+    public init() throws {
+        var config = Configuration()
+        config.foreignKeysEnabled = true
+        dbQueue = try DatabaseQueue(configuration: config)
+        try Self.migrator.migrate(dbQueue)
+    }
+
+    static var migrator: DatabaseMigrator {
+        var m = DatabaseMigrator()
+        m.registerMigration("v1") { db in
+            try db.create(table: "track") { t in
+                t.autoIncrementedPrimaryKey("id")
+                t.column("relativePath", .text).notNull().unique()
+                for c in ["title", "artist", "albumArtist", "album", "genre", "composer", "comment"] {
+                    t.column(c, .text).notNull().defaults(to: "")
+                }
+                for c in ["year", "trackNumber", "trackCount", "discNumber", "discCount"] {
+                    t.column(c, .integer)
+                }
+                t.column("compilation", .boolean).notNull().defaults(to: false)
+                t.column("duration", .double).notNull().defaults(to: 0)
+                t.column("bitrate", .integer).notNull().defaults(to: 0)
+                t.column("fileSize", .integer).notNull().defaults(to: 0)
+                t.column("hasArtwork", .boolean).notNull().defaults(to: false)
+                t.column("rating", .integer).notNull().defaults(to: 0)
+                t.column("playCount", .integer).notNull().defaults(to: 0)
+                t.column("lastPlayed", .datetime)
+                t.column("dateAdded", .datetime).notNull()
+                t.column("dateModified", .datetime).notNull()
+                t.column("enabled", .boolean).notNull().defaults(to: true)
+                t.column("mediaKind", .text).notNull().defaults(to: "music")
+            }
+            try db.create(table: "playlist") { t in
+                t.autoIncrementedPrimaryKey("id")
+                t.column("name", .text).notNull()
+                t.column("sortIndex", .integer).notNull().defaults(to: 0)
+                t.column("dateCreated", .datetime).notNull()
+            }
+            try db.create(table: "playlistItem") { t in
+                t.autoIncrementedPrimaryKey("id")
+                t.belongsTo("playlist", onDelete: .cascade).notNull()
+                t.belongsTo("track", onDelete: .cascade).notNull()
+                t.column("position", .integer).notNull()
+            }
+        }
+        return m
+    }
+
+    // MARK: Tracks
+
+    public func allTracks() throws -> [Track] {
+        try dbQueue.read { try Track.fetchAll($0) }
+    }
+
+    public func track(id: Int64) throws -> Track? {
+        try dbQueue.read { try Track.fetchOne($0, key: id) }
+    }
+
+    public func pathExists(_ relativePath: String) throws -> Bool {
+        try dbQueue.read { db in
+            try Track.filter(Column("relativePath") == relativePath).fetchCount(db) > 0
+        }
+    }
+
+    @discardableResult
+    public func insert(_ track: Track) throws -> Track {
+        var t = track
+        try dbQueue.write { try t.insert($0) }
+        return t
+    }
+
+    public func update(_ track: Track) throws {
+        try dbQueue.write { try track.update($0) }
+    }
+
+    public func deleteTracks(ids: [Int64]) throws {
+        _ = try dbQueue.write { try Track.deleteAll($0, keys: ids) }
+    }
+
+    public func markPlayed(id: Int64, at date: Date = Date()) throws {
+        try dbQueue.write { db in
+            try db.execute(sql: "UPDATE track SET playCount = playCount + 1, lastPlayed = ? WHERE id = ?",
+                           arguments: [date, id])
+        }
+    }
+
+    // MARK: Playlists
+
+    public func allPlaylists() throws -> [Playlist] {
+        try dbQueue.read { try Playlist.order(Column("sortIndex"), Column("name")).fetchAll($0) }
+    }
+
+    @discardableResult
+    public func createPlaylist(name: String, trackIds: [Int64] = []) throws -> Playlist {
+        try dbQueue.write { db in
+            var p = Playlist(name: name)
+            p.sortIndex = (try Int.fetchOne(db, sql: "SELECT MAX(sortIndex) FROM playlist") ?? 0) + 1
+            try p.insert(db)
+            for (i, tid) in trackIds.enumerated() {
+                var item = PlaylistItem(playlistId: p.id!, trackId: tid, position: i)
+                try item.insert(db)
+            }
+            return p
+        }
+    }
+
+    public func renamePlaylist(id: Int64, to name: String) throws {
+        try dbQueue.write { db in
+            try db.execute(sql: "UPDATE playlist SET name = ? WHERE id = ?", arguments: [name, id])
+        }
+    }
+
+    public func deletePlaylist(id: Int64) throws {
+        _ = try dbQueue.write { try Playlist.deleteOne($0, key: id) }
+    }
+
+    public func trackIds(inPlaylist id: Int64) throws -> [Int64] {
+        try dbQueue.read { db in
+            try Int64.fetchAll(db, sql: "SELECT trackId FROM playlistItem WHERE playlistId = ? ORDER BY position",
+                               arguments: [id])
+        }
+    }
+
+    public func addTracks(_ ids: [Int64], toPlaylist pid: Int64) throws {
+        try dbQueue.write { db in
+            var pos = (try Int.fetchOne(db, sql: "SELECT MAX(position) FROM playlistItem WHERE playlistId = ?",
+                                        arguments: [pid]) ?? -1) + 1
+            for tid in ids {
+                var item = PlaylistItem(playlistId: pid, trackId: tid, position: pos)
+                try item.insert(db)
+                pos += 1
+            }
+        }
+    }
+
+    /// Replace a playlist's contents with the given order (used for removal and reordering).
+    public func setTracks(_ ids: [Int64], inPlaylist pid: Int64) throws {
+        try dbQueue.write { db in
+            try db.execute(sql: "DELETE FROM playlistItem WHERE playlistId = ?", arguments: [pid])
+            for (i, tid) in ids.enumerated() {
+                var item = PlaylistItem(playlistId: pid, trackId: tid, position: i)
+                try item.insert(db)
+            }
+        }
+    }
+}

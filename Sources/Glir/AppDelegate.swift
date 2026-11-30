@@ -1,0 +1,372 @@
+import AppKit
+import GlirCore
+
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    var store: LibraryStore!
+    var player: PlayerController!
+    var devices: DeviceManager!
+    var cds: CDManager!
+    var mainWindow: MainWindowController!
+
+    /// Carries settings over from when the app was called Crate (bundle id local.alex.crate).
+    private func migrateDefaults() {
+        let d = UserDefaults.standard
+        guard !d.bool(forKey: "migratedFromCrate"), let old = UserDefaults(suiteName: "local.alex.crate") else { return }
+        for key in ["encoder", "cdAction", "ejectAfterImport", "acoustIDKey", "volume", "sidebarWidth"] {
+            if d.object(forKey: key) == nil, let v = old.object(forKey: key) { d.set(v, forKey: key) }
+        }
+        d.set(true, forKey: "migratedFromCrate")
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        migrateDefaults()
+        log("launch; library root = \(LibraryPaths.root.path)")
+        NSApp.appearance = NSAppearance(named: .aqua)
+        do {
+            store = try LibraryStore()
+        } catch {
+            log("library open failed: \(error)")
+            let a = NSAlert(error: error)
+            a.messageText = "Glir couldn't open its library at \(LibraryPaths.root.path)"
+            a.runModal()
+            NSApp.terminate(nil)
+            return
+        }
+        player = PlayerController(store: store)
+        devices = DeviceManager(store: store)
+        cds = CDManager(store: store)
+        mainWindow = MainWindowController(store: store, player: player, devices: devices, cds: cds)
+        buildMenu()
+        mainWindow.showWindow(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        runDebugHooks()
+        if ExternalTools.ffmpeg == nil {
+            let a = NSAlert()
+            a.messageText = "ffmpeg not found"
+            a.informativeText = "MP3 files will import fine, but converting other formats needs ffmpeg. Install it with:\n\nbrew install ffmpeg"
+            a.runModal()
+        }
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !flag { mainWindow.showWindow(nil) }
+        return true
+    }
+
+    func application(_ application: NSApplication, open urls: [URL]) { store?.importURLs(urls) }
+
+    @objc func showMainWindow(_ sender: Any?) { mainWindow.showWindow(nil) }
+
+    /// Development hooks driven by environment variables:
+    ///   GLIR_IMPORT=<path>          import a file/folder at launch
+    ///   GLIR_PLAY=1                 start playing the first song after a moment
+    ///   GLIR_SNAPSHOT=<file.png>    save an image of ONLY Glir's window (no other screen content)
+    ///   GLIR_SNAPSHOT_DELAY=<sec>   delay before the snapshot (default 4)
+    private func runDebugHooks() {
+        let env = ProcessInfo.processInfo.environment
+        NotificationCenter.default.addObserver(forName: .importFinished, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { log("import finished; library has \(self?.store.tracks.count ?? -1) tracks") }
+        }
+        if let p = env["GLIR_IMPORT"] { store.importURLs([URL(fileURLWithPath: p)]) }
+        let delay = Double(env["GLIR_SNAPSHOT_DELAY"] ?? "") ?? 4
+        if env["GLIR_PLAY"] == "1" {
+            DispatchQueue.main.asyncAfter(deadline: .now() + max(0.5, delay - 2)) { [weak self] in
+                MainActor.assumeIsolated { self?.player.togglePlayPause() }
+            }
+        }
+        if let dir = env["GLIR_DEMO_DIR"] { runDemo(snapshotsTo: dir) }
+        if let out = env["GLIR_SNAPSHOT"] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                MainActor.assumeIsolated { self?.snapshotWindow(to: URL(fileURLWithPath: out)) }
+            }
+        }
+    }
+
+    /// Screenshot tour against a test library: importing → library playing → playlist → search.
+    private func runDemo(snapshotsTo dir: String) {
+        let base = URL(fileURLWithPath: dir, isDirectory: true)
+        try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        func shot(_ name: String) { snapshotWindow(to: base.appendingPathComponent(name)) }
+        func later(_ s: Double, _ f: @escaping @MainActor () -> Void) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + s) { MainActor.assumeIsolated { f() } }
+        }
+        if env("GLIR_DEMO_LOOKUP") == "1" { lookupTour(base); return }
+        if env("GLIR_DEMO_CD") != nil { cdTour(base); return }
+        later(1.2) { shot("1-importing.png") }
+        var token: NSObjectProtocol?
+        token = NotificationCenter.default.addObserver(forName: .importFinished, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if let token { NotificationCenter.default.removeObserver(token) }
+                // realistic ratings & play counts (test library only)
+                for (i, var t) in self.store.tracks.enumerated() {
+                    t.playCount = (i * 7) % 23
+                    t.rating = [0, 60, 80, 100, 0, 80, 40][i % 7]
+                    try? self.store.db.update(t)
+                }
+                self.store.reloadTracks()
+                let ids = self.store.tracks.compactMap(\.id)
+                let road = self.store.createPlaylist(name: "Road Trip", trackIds: stride(from: 0, to: ids.count, by: 3).map { ids[$0] })
+                self.store.createPlaylist(name: "Sunday Morning", trackIds: Array(ids.suffix(8)))
+                self.store.createPlaylist(name: "Workout", trackIds: Array(ids.prefix(10)))
+                let w = self.mainWindow!
+                let list = w.trackList
+                list.player.play(queue: list.displayed.compactMap(\.id), startAt: 9)
+                list.table.selectRowIndexes(IndexSet(14...16), byExtendingSelection: false)
+                later(3) { self.player.seek(toSeconds: 74); }
+                later(4) { shot("2-library-playing.png")
+                    if let id = road?.id { w.sourceList.select(.playlist(id)) }
+                }
+                later(5.5) { shot("3-playlist.png")
+                    w.sourceList.select(.library)
+                    w.setSearch("summer")
+                }
+                later(7) { shot("4-search.png")
+                    w.setSearch("")
+                    if ProcessInfo.processInfo.environment["GLIR_DEMO_INFO"] == "1" { self.infoTour(w, shot: { name, win in
+                        self.snapshot(win, to: base.appendingPathComponent(name)) }); return }
+                    guard let dev = ProcessInfo.processInfo.environment["GLIR_DEMO_DEVICE"] else { log("demo done"); return }
+                    // Only ever touches the explicitly named test volume.
+                    let url = URL(fileURLWithPath: dev, isDirectory: true)
+                    self.devices.rescan()
+                    w.sourceList.select(.device(url))
+                    later(1) { shot("5-device-setup.png")
+                        do { try self.devices.setUp(url, name: "Test Y2", profile: .innioasisY2) } catch { log("setup failed \(error)") }
+                        self.devices.updateSettings(url) { $0.scope = .selected; $0.playlistIds = Set(self.store.playlists.prefix(2).compactMap(\.id)); $0.albums = ["Ezra Cole Trio — Late Set"] }
+                        w.sourceList.select(.device(url))
+                        later(1) { shot("6-device-settings.png")
+                            var done: NSObjectProtocol?
+                            done = NotificationCenter.default.addObserver(forName: .syncFinished, object: nil, queue: .main) { _ in
+                                MainActor.assumeIsolated {
+                                    if let done { NotificationCenter.default.removeObserver(done) }
+                                    log("sync finished: \(self.devices.lastError ?? "ok")")
+                                    later(1) { shot("8-device-synced.png"); log("demo done") }
+                                }
+                            }
+                            self.devices.sync(url)
+                            later(0.4) { shot("7-syncing.png") }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func env(_ k: String) -> String? { ProcessInfo.processInfo.environment[k] }
+
+    /// Simulated disc: identify by Disc ID, snapshot, import, verify.
+    private func cdTour(_ base: URL) {
+        func later(_ s: Double, _ f: @escaping @MainActor () -> Void) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + s) { MainActor.assumeIsolated { f() } }
+        }
+        let url = URL(fileURLWithPath: env("GLIR_DEMO_CD")!, isDirectory: true)
+        later(9) {
+            self.snapshot(self.mainWindow.window!, to: base.appendingPathComponent("14-cd.png"))
+            log("cd status: \(self.cds.session(url)?.status ?? "-")")
+            self.cds.rip(url)
+            later(2.5) { self.snapshot(self.mainWindow.window!, to: base.appendingPathComponent("15-cd-importing.png")) }
+            var token: NSObjectProtocol?
+            token = NotificationCenter.default.addObserver(forName: .importFinished, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated {
+                    guard self.cds.session(url)?.isRipping == false else { return }
+                    if let token { NotificationCenter.default.removeObserver(token) }
+                    let got = self.store.tracks.sorted { ($0.trackNumber ?? 0) < ($1.trackNumber ?? 0) }
+                    let tag = got.first.flatMap { ID3Reader.read(url: self.store.url(for: $0)) }
+                    log("ripped \(got.count) tracks; first: \(got.first?.relativePath ?? "-"); tag: \(tag?.title ?? "-") / \(tag?.album ?? "-") / track \(tag?.trackNumber ?? 0)/\(tag?.trackCount ?? 0) / art \(tag?.artwork?.count ?? 0) bytes; bitrate \(got.first?.bitrate ?? 0)")
+                    later(1) { self.snapshot(self.mainWindow.window!, to: base.appendingPathComponent("16-cd-done.png")); log("demo done") }
+                }
+            }
+        }
+    }
+
+    /// Live MusicBrainz tour against a badly-tagged test set.
+    private func lookupTour(_ base: URL) {
+        func later(_ s: Double, _ f: @escaping @MainActor () -> Void) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + s) { MainActor.assumeIsolated { f() } }
+        }
+        var token: NSObjectProtocol?
+        token = NotificationCenter.default.addObserver(forName: .importFinished, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if let token { NotificationCenter.default.removeObserver(token) }
+                let w = self.mainWindow!
+                let list = w.trackList
+                let rows = list.displayed.indices.filter { list.displayed[$0].album == "ok computer" }
+                list.table.selectRowIndexes(IndexSet(rows), byExtendingSelection: false)
+                w.lookUpOnline(nil)
+                later(12) {
+                    self.snapshot(w.lookupWindow.window!, to: base.appendingPathComponent("12-lookup.png"))
+                    w.lookupWindow.apply()
+                    later(5) {
+                        let fixed = self.store.tracks.filter { $0.album == "OK Computer" }.sorted { ($0.trackNumber ?? 0) < ($1.trackNumber ?? 0) }
+                        let inFile = fixed.first.flatMap { ID3Reader.read(url: self.store.url(for: $0)) }
+                        log("lookup applied: \(fixed.count) tracks; first = \(fixed.first?.title ?? "-") / \(fixed.first?.artist ?? "-") / \(fixed.first?.year ?? 0) / genre \(fixed.first?.genre ?? "-"); file tag title = \(inFile?.title ?? "-"), art = \(inFile?.artwork?.count ?? 0) bytes; path = \(fixed.first?.relativePath ?? "-")")
+                        let nev = self.store.tracks.filter { $0.album == "Nevermind" }
+                        list.table.selectRowIndexes(IndexSet(list.displayed.indices.filter { list.displayed[$0].album == "Nevermind" }), byExtendingSelection: false)
+                        w.getAlbumArtwork(nil)
+                        later(10) {
+                            let withArt = self.store.tracks.filter { $0.album == "Nevermind" && $0.hasArtwork }.count
+                            log("artwork: \(withArt) of \(nev.count) Nevermind tracks have art")
+                            if let win = NSApp.windows.first(where: { $0.isVisible && $0 !== w.window && $0.className.contains("Panel") }) { win.close() }
+                            NSApp.abortModal()
+                            later(1) {
+                                w.trackList.table.deselectAll(nil)
+                                self.snapshot(w.window!, to: base.appendingPathComponent("13-after-lookup.png"))
+                                log("demo done")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Get Info tour: single song, then a whole album, then a real batch edit.
+    private func infoTour(_ w: MainWindowController, shot: @escaping (String, NSWindow) -> Void) {
+        func later(_ s: Double, _ f: @escaping @MainActor () -> Void) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + s) { MainActor.assumeIsolated { f() } }
+        }
+        let list = w.trackList
+        list.table.selectRowIndexes([9], byExtendingSelection: false)
+        w.getInfo(nil)
+        later(1) {
+            if let win = NSApp.windows.first(where: { $0 is NSPanel && $0.isVisible }) { shot("9-info-single.png", win) }
+            let album = list.displayed.indices.filter { list.displayed[$0].album == "Signal Fires" }
+            list.table.selectRowIndexes(IndexSet(album), byExtendingSelection: false)
+            w.getInfo(nil)
+            later(1) {
+                if let win = NSApp.windows.first(where: { $0 is NSPanel && $0.isVisible }) { shot("10-info-multi.png", win); win.close() }
+                // a real batch edit: retitle the album + set year, then check the files
+                var e = TrackEdit()
+                e.album = "Signal Fires (Deluxe)"
+                e.year = .some(2003)
+                let targets = album.map { list.displayed[$0] }
+                self.store.applyEdit(e, to: targets)
+                later(3) {
+                    let edited = self.store.tracks.filter { $0.album == "Signal Fires (Deluxe)" }
+                    let ok = edited.allSatisfy { t in
+                        let tag = ID3Reader.read(url: self.store.url(for: t))
+                        return tag?.album == "Signal Fires (Deluxe)" && tag?.year == 2003
+                    }
+                    log("batch edit: \(edited.count) tracks, files updated: \(ok); sample path: \(edited.first?.relativePath ?? "-")")
+                    self.snapshot(w.window!, to: URL(fileURLWithPath: ProcessInfo.processInfo.environment["GLIR_DEMO_DIR"]!)
+                        .appendingPathComponent("11-after-edit.png"))
+                    log("demo done")
+                }
+            }
+        }
+    }
+
+    func snapshot(_ win: NSWindow, to url: URL) {
+        guard let frameView = win.contentView?.superview else { return }
+        let b = frameView.bounds
+        guard let rep = frameView.bitmapImageRepForCachingDisplay(in: b) else { return }
+        frameView.cacheDisplay(in: b, to: rep)
+        try? rep.representation(using: .png, properties: [:])?.write(to: url)
+        log("snapshot written: \(url.path)")
+    }
+
+    func snapshotWindow(to url: URL) {
+        guard let frameView = mainWindow.window?.contentView?.superview else { return }
+        let b = frameView.bounds
+        guard let rep = frameView.bitmapImageRepForCachingDisplay(in: b) else { return }
+        frameView.cacheDisplay(in: b, to: rep)
+        do {
+            try rep.representation(using: .png, properties: [:])?.write(to: url)
+            log("snapshot written: \(url.path)")
+        } catch { log("snapshot failed: \(error)") }
+    }
+
+    // MARK: Menu
+
+    private func buildMenu() {
+        let main = NSMenu()
+        let w = mainWindow!
+
+        func item(_ title: String, _ action: Selector?, _ key: String = "", _ mods: NSEvent.ModifierFlags = .command,
+                  target: AnyObject? = nil) -> NSMenuItem {
+            let i = NSMenuItem(title: title, action: action, keyEquivalent: key)
+            i.keyEquivalentModifierMask = mods
+            i.target = target
+            return i
+        }
+        func submenu(_ title: String, _ items: [NSMenuItem]) -> NSMenuItem {
+            let top = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+            let m = NSMenu(title: title)
+            items.forEach(m.addItem)
+            top.submenu = m
+            main.addItem(top)
+            return top
+        }
+        let arrowRight = String(Character(UnicodeScalar(NSRightArrowFunctionKey)!))
+        let arrowLeft = String(Character(UnicodeScalar(NSLeftArrowFunctionKey)!))
+        let arrowUp = String(Character(UnicodeScalar(NSUpArrowFunctionKey)!))
+        let arrowDown = String(Character(UnicodeScalar(NSDownArrowFunctionKey)!))
+
+        _ = submenu("Glir", [
+            item("About Glir", #selector(NSApplication.orderFrontStandardAboutPanel(_:))),
+            .separator(),
+            item("Settings…", #selector(MainWindowController.showSettings(_:)), ",", target: w),
+            .separator(),
+            item("Hide Glir", #selector(NSApplication.hide(_:)), "h"),
+            item("Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]),
+            item("Show All", #selector(NSApplication.unhideAllApplications(_:))),
+            .separator(),
+            item("Quit Glir", #selector(NSApplication.terminate(_:)), "q"),
+        ])
+        _ = submenu("File", [
+            item("New Playlist", #selector(MainWindowController.newPlaylist(_:)), "n", target: w),
+            item("New Playlist from Selection", #selector(MainWindowController.newPlaylistFromSelection(_:)), "n", [.command, .shift], target: w),
+            .separator(),
+            item("Add to Library…", #selector(MainWindowController.addToLibrary(_:)), "o", target: w),
+            .separator(),
+            item("Get Info", #selector(MainWindowController.getInfo(_:)), "i", target: w),
+            item("Show in Finder", #selector(MainWindowController.showInFinder(_:)), "r", [.command, .shift], target: w),
+            .separator(),
+            item("Close Window", #selector(NSWindow.performClose(_:)), "w"),
+        ])
+        _ = submenu("Edit", [
+            item("Undo", Selector(("undo:")), "z"),
+            item("Redo", Selector(("redo:")), "z", [.command, .shift]),
+            .separator(),
+            item("Cut", #selector(NSText.cut(_:)), "x"),
+            item("Copy", #selector(NSText.copy(_:)), "c"),
+            item("Paste", #selector(NSText.paste(_:)), "v"),
+            item("Delete", #selector(NSText.delete(_:)), ""),
+            item("Select All", #selector(NSText.selectAll(_:)), "a"),
+            .separator(),
+            item("Find", #selector(MainWindowController.focusSearch(_:)), "f", target: w),
+        ])
+        _ = submenu("Controls", [
+            item("Play/Pause", #selector(MainWindowController.playPause(_:)), "p", target: w),
+            item("Next Song", #selector(MainWindowController.nextTrack(_:)), arrowRight, target: w),
+            item("Previous Song", #selector(MainWindowController.previousTrack(_:)), arrowLeft, target: w),
+            .separator(),
+            item("Shuffle", #selector(MainWindowController.toggleShuffle(_:)), "s", [.command, .option], target: w),
+            item("Repeat (Off / All / One)", #selector(MainWindowController.cycleRepeat(_:)), "r", [.command, .option], target: w),
+            .separator(),
+            item("Volume Up", #selector(MainWindowController.volumeUp(_:)), arrowUp, target: w),
+            item("Volume Down", #selector(MainWindowController.volumeDown(_:)), arrowDown, target: w),
+        ])
+        _ = submenu("Advanced", [
+            item("Look Up Online…", #selector(MainWindowController.lookUpOnline(_:)), "l", target: w),
+            item("Identify by Sound…", #selector(MainWindowController.identifyBySound(_:)), "l", [.command, .shift], target: w),
+            item("Get Album Artwork", #selector(MainWindowController.getAlbumArtwork(_:)), "", target: w),
+        ])
+        let window = submenu("Window", [
+            item("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m"),
+            item("Zoom", #selector(NSWindow.performZoom(_:))),
+            .separator(),
+            item("Glir", #selector(showMainWindow(_:)), "1", target: self),
+        ])
+        NSApp.windowsMenu = window.submenu
+        NSApp.mainMenu = main
+    }
+}
+
+func log(_ s: String) {
+    FileHandle.standardError.write(Data("[Glir] \(s)\n".utf8))
+}

@@ -1,0 +1,210 @@
+import Foundation
+import AVFoundation
+
+public enum EncoderSetting: String, CaseIterable, Codable {
+    case v0, v2, cbr320, cbr256
+
+    public var displayName: String {
+        switch self {
+        case .v0: return "Highest quality VBR (V0, ~245 kbps) — recommended"
+        case .v2: return "High quality VBR (V2, ~190 kbps) — smaller files"
+        case .cbr320: return "320 kbps constant bit rate"
+        case .cbr256: return "256 kbps constant bit rate"
+        }
+    }
+
+    var ffmpegArgs: [String] {
+        switch self {
+        case .v0: return ["-q:a", "0"]
+        case .v2: return ["-q:a", "2"]
+        case .cbr320: return ["-b:a", "320k"]
+        case .cbr256: return ["-b:a", "256k"]
+        }
+    }
+}
+
+public struct ImportProgress {
+    public var index: Int
+    public var total: Int
+    public var name: String
+}
+
+public struct ImportResult {
+    public var imported: [Track] = []
+    public var failures: [(URL, String)] = []
+}
+
+/// Copies audio into the library folder, converting non-MP3 files to MP3 (LAME V0 via ffmpeg),
+/// embedding tags and artwork, and recording each file in the database.
+public final class LibraryImporter: @unchecked Sendable {
+    public static let audioExtensions: Set<String> = [
+        "mp3", "m4a", "m4b", "aac", "flac", "wav", "aif", "aiff", "aifc", "caf",
+        "ogg", "oga", "opus", "wma", "ape", "wv", "mp2",
+    ]
+
+    let db: LibraryDatabase
+    let mediaRoot: URL
+    /// MP3 encoder setting for conversions and CD rips.
+    public var encoder: EncoderSetting = .v0
+
+    public init(db: LibraryDatabase, mediaRoot: URL) {
+        self.db = db
+        self.mediaRoot = mediaRoot
+    }
+
+    /// Expands folders recursively and filters to supported audio files.
+    public static func collectFiles(_ urls: [URL]) -> [URL] {
+        var result: [URL] = []
+        let fm = FileManager.default
+        for url in urls {
+            var isDir: ObjCBool = false
+            guard fm.fileExists(atPath: url.path, isDirectory: &isDir) else { continue }
+            if isDir.boolValue {
+                let e = fm.enumerator(at: url, includingPropertiesForKeys: [.isRegularFileKey],
+                                      options: [.skipsHiddenFiles, .skipsPackageDescendants])
+                while let f = e?.nextObject() as? URL {
+                    if isAudio(f) { result.append(f) }
+                }
+            } else if isAudio(url) {
+                result.append(url)
+            }
+        }
+        return result.sorted { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
+    }
+
+    static func isAudio(_ u: URL) -> Bool {
+        !u.lastPathComponent.hasPrefix("._") && audioExtensions.contains(u.pathExtension.lowercased())
+    }
+
+    public func importFiles(_ files: [URL], progress: @escaping (ImportProgress) -> Void) async -> ImportResult {
+        var result = ImportResult()
+        for (i, f) in files.enumerated() {
+            progress(ImportProgress(index: i + 1, total: files.count, name: f.deletingPathExtension().lastPathComponent))
+            do {
+                result.imported.append(try await importOne(f))
+            } catch {
+                result.failures.append((f, error.localizedDescription))
+            }
+        }
+        return result
+    }
+
+    /// Imports one file. `overrideTag` replaces whatever metadata the source has (used for CD rips).
+    public func importOne(_ source: URL, overrideTag: ID3Tag? = nil) async throws -> Track {
+        let fm = FileManager.default
+        let isMP3 = source.pathExtension.lowercased() == "mp3"
+        var tag: ID3Tag
+        var workFile = source
+        var tempDir: URL?
+        defer { if let t = tempDir { try? fm.removeItem(at: t) } }
+
+        if isMP3 {
+            tag = overrideTag ?? ID3Reader.read(url: source) ?? ID3Tag()
+            if overrideTag != nil {   // re-tag a copy rather than the original
+                let tmp = fm.temporaryDirectory.appendingPathComponent("glir-" + UUID().uuidString)
+                try fm.createDirectory(at: tmp, withIntermediateDirectories: true)
+                tempDir = tmp
+                let copy = tmp.appendingPathComponent("tagged.mp3")
+                try fm.copyItem(at: source, to: copy)
+                try ID3Writer.write(tag, to: copy)
+                workFile = copy
+            }
+        } else {
+            guard let ffmpeg = ExternalTools.ffmpeg else { throw ExternalTools.ToolError.missing("ffmpeg") }
+            let tmp = fm.temporaryDirectory.appendingPathComponent("glir-" + UUID().uuidString)
+            try fm.createDirectory(at: tmp, withIntermediateDirectories: true)
+            tempDir = tmp
+            if let o = overrideTag {
+                tag = o
+            } else {
+                tag = probeMetadata(source)
+                tag.artwork = extractArtwork(source, ffmpeg: ffmpeg, into: tmp)
+            }
+            let out = tmp.appendingPathComponent("converted.mp3")
+            let r = try ExternalTools.run(ffmpeg, [
+                "-nostdin", "-y", "-loglevel", "error", "-i", source.path,
+                "-map", "0:a:0", "-vn", "-c:a", "libmp3lame"] + encoder.ffmpegArgs + [
+                "-map_metadata", "-1", "-id3v2_version", "0", "-write_id3v1", "0", out.path,
+            ])
+            guard r.status == 0, fm.fileExists(atPath: out.path) else {
+                throw ExternalTools.ToolError.failed("ffmpeg", r.stderr)
+            }
+            try ID3Writer.write(tag, to: out)
+            workFile = out
+        }
+
+        var track = Track(relativePath: "")
+        track.title = source.deletingPathExtension().lastPathComponent
+        track.apply(tag)
+
+        let rel = FileNaming.unique(FileNaming.relativePath(for: track)) { candidate in
+            fm.fileExists(atPath: self.mediaRoot.appendingPathComponent(candidate).path)
+                || ((try? self.db.pathExists(candidate)) ?? false)
+        }
+        let dest = mediaRoot.appendingPathComponent(rel)
+        try fm.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if workFile == source { try fm.copyItem(at: workFile, to: dest) } else { try fm.moveItem(at: workFile, to: dest) }
+
+        track.relativePath = rel
+        let attrs = try fm.attributesOfItem(atPath: dest.path)
+        track.fileSize = (attrs[.size] as? NSNumber)?.int64Value ?? 0
+        let asset = AVURLAsset(url: dest)
+        if let d = try? await asset.load(.duration), d.isNumeric {
+            track.duration = d.seconds
+        }
+        if track.duration > 0 {
+            track.bitrate = Int(Double(track.fileSize) * 8 / track.duration / 1000)
+        }
+        track.dateAdded = Date()
+        track.dateModified = Date()
+        return try db.insert(track)
+    }
+
+    // MARK: metadata from non-MP3 sources (ffprobe)
+
+    func probeMetadata(_ url: URL) -> ID3Tag {
+        var tag = ID3Tag()
+        guard let ffprobe = ExternalTools.ffprobe,
+              let r = try? ExternalTools.run(ffprobe, ["-v", "error", "-print_format", "json",
+                                                        "-show_format", "-show_streams", url.path]),
+              let json = try? JSONSerialization.jsonObject(with: r.stdout) as? [String: Any] else { return tag }
+        var tags: [String: String] = [:]
+        func merge(_ d: Any?) {
+            guard let d = d as? [String: Any] else { return }
+            for (k, v) in d { if let s = v as? String { tags[k.lowercased()] = s } }
+        }
+        if let streams = json["streams"] as? [[String: Any]] { for s in streams { merge(s["tags"]) } }
+        merge((json["format"] as? [String: Any])?["tags"])
+
+        func get(_ keys: String...) -> String? {
+            for k in keys { if let v = tags[k]?.trimmingCharacters(in: .whitespaces), !v.isEmpty { return v } }
+            return nil
+        }
+        tag.title = get("title")
+        tag.artist = get("artist")
+        tag.albumArtist = get("album_artist", "albumartist", "album artist")
+        tag.album = get("album")
+        tag.genre = get("genre").map(Genres.resolve)
+        tag.composer = get("composer")
+        tag.comment = get("comment", "description")
+        tag.year = get("date", "year", "originaldate").flatMap { Int($0.prefix(4)) }
+        let tr = ID3Reader.numberPair(get("track", "tracknumber"))
+        tag.trackNumber = tr.0
+        tag.trackCount = tr.1 ?? get("tracktotal", "totaltracks").flatMap { Int($0) }
+        let dr = ID3Reader.numberPair(get("disc", "discnumber"))
+        tag.discNumber = dr.0
+        tag.discCount = dr.1 ?? get("disctotal", "totaldiscs").flatMap { Int($0) }
+        tag.compilation = ["1", "true", "yes"].contains((get("compilation", "cpil") ?? "").lowercased())
+        return tag
+    }
+
+    /// Pulls embedded cover art out as JPEG, if the source has any.
+    func extractArtwork(_ url: URL, ffmpeg: URL, into dir: URL) -> Data? {
+        let out = dir.appendingPathComponent("cover.jpg")
+        guard let r = try? ExternalTools.run(ffmpeg, [
+            "-nostdin", "-y", "-loglevel", "error", "-i", url.path,
+            "-an", "-map", "0:v:0", "-frames:v", "1", "-c:v", "mjpeg", "-q:v", "2", out.path,
+        ]), r.status == 0 else { return nil }
+        return try? Data(contentsOf: out)
+    }
+}

@@ -1,0 +1,406 @@
+import AppKit
+import GlirCore
+
+enum Source: Equatable {
+    case library
+    case playlist(Int64)
+    case device(URL)
+    case cd(URL)
+}
+
+extension NSPasteboard.PasteboardType {
+    static let trackID = NSPasteboard.PasteboardType("local.alex.glir.track-id")
+}
+
+final class SourceNode: NSObject {
+    enum Kind: Equatable { case header, library, playlist(Int64), device(URL), cd(URL) }
+    let kind: Kind
+    var title: String
+    var children: [SourceNode] = []
+    init(_ kind: Kind, _ title: String) { self.kind = kind; self.title = title }
+}
+
+/// Classic row selection: blue gradient when active, gray when not.
+final class AquaRowView: NSTableRowView {
+    override func drawSelection(in dirtyRect: NSRect) {
+        guard selectionHighlightStyle != .none else { return }
+        let r = bounds
+        if isEmphasized {
+            NSGradient(starting: Theme.selectionTop, ending: Theme.selection)?.draw(in: r, angle: -90)
+            NSColor(white: 1, alpha: 0.25).setFill()
+            NSRect(x: r.minX, y: r.minY, width: r.width, height: 1).fill()
+        } else {
+            Theme.selectionInactive.setFill()
+            r.fill()
+        }
+    }
+    override var interiorBackgroundStyle: NSView.BackgroundStyle { isSelected && isEmphasized ? .emphasized : .normal }
+}
+
+@MainActor
+final class SourceListController: NSViewController, NSOutlineViewDataSource, NSOutlineViewDelegate, NSTextFieldDelegate, NSMenuDelegate {
+    let store: LibraryStore
+    let devices: DeviceManager
+    let cds: CDManager
+    var onSelect: ((Source) -> Void)?
+    let outline = NSOutlineView()
+    private let libraryHeader = SourceNode(.header, "LIBRARY")
+    private let musicNode = SourceNode(.library, "Music")
+    private let playlistsHeader = SourceNode(.header, "PLAYLISTS")
+    private let devicesHeader = SourceNode(.header, "DEVICES")
+    private var roots: [SourceNode] {
+        devicesHeader.children.isEmpty ? [libraryHeader, playlistsHeader] : [libraryHeader, devicesHeader, playlistsHeader]
+    }
+    private(set) var selected: Source = .library
+
+    init(store: LibraryStore, devices: DeviceManager, cds: CDManager) {
+        self.store = store
+        self.devices = devices
+        self.cds = cds
+        super.init(nibName: nil, bundle: nil)
+        libraryHeader.children = [musicNode]
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func loadView() {
+        let scroll = NSScrollView()
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.borderType = .noBorder
+        scroll.drawsBackground = true
+        scroll.backgroundColor = Theme.sourceListBackground
+        let col = NSTableColumn(identifier: .init("main"))
+        col.resizingMask = .autoresizingMask
+        outline.addTableColumn(col)
+        outline.outlineTableColumn = col
+        outline.headerView = nil
+        outline.style = .plain
+        outline.backgroundColor = Theme.sourceListBackground
+        outline.rowHeight = 20
+        outline.indentationPerLevel = 6
+        outline.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
+        outline.dataSource = self
+        outline.delegate = self
+        outline.floatsGroupRows = false
+        outline.registerForDraggedTypes([.trackID, .fileURL])
+        outline.setDraggingSourceOperationMask(.copy, forLocal: false)
+        let menu = NSMenu()
+        menu.delegate = self
+        outline.menu = menu
+        scroll.documentView = outline
+        view = scroll
+        NotificationCenter.default.addObserver(self, selector: #selector(playlistsChanged(_:)), name: .playlistsChanged, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(devicesChanged(_:)), name: .devicesChanged, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(cdsChanged), name: .cdsChanged, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(cdUpdated(_:)), name: .cdUpdated, object: nil)
+        rebuild()
+        outline.expandItem(nil, expandChildren: true)
+        select(.library)
+    }
+
+    @objc private func playlistsChanged(_ n: Notification) {
+        if n.userInfo?["contents"] != nil { return }   // membership change only
+        rebuild()
+    }
+
+    @objc private func devicesChanged(_ n: Notification) {
+        if n.userInfo?["settingsOnly"] != nil { return }
+        rebuild()
+    }
+
+    @objc private func cdsChanged() { rebuild() }
+
+    /// Retitle a disc's row when its album name becomes known.
+    @objc private func cdUpdated(_ n: Notification) {
+        guard let url = n.userInfo?["volume"] as? URL, let s = cds.session(url),
+              let node = devicesHeader.children.first(where: { $0.kind == .cd(url) }) else { return }
+        let title = cdTitle(s)
+        if node.title != title { node.title = title; outline.reloadItem(node) }
+    }
+
+    private func cdTitle(_ s: CDSession) -> String {
+        s.album.album.isEmpty || s.album.album == "Unknown Album" ? s.cd.name : s.album.album
+    }
+
+    private func rebuild() {
+        playlistsHeader.children = store.playlists.map { SourceNode(.playlist($0.id!), $0.name) }
+        devicesHeader.children = cds.orderedVolumes.compactMap { url in cds.session(url).map { SourceNode(.cd(url), cdTitle($0)) } }
+            + devices.devices.map { SourceNode(.device($0.volume), $0.displayName) }
+        outline.reloadData()
+        outline.expandItem(nil, expandChildren: true)
+        // keep selection (or fall back to library if the playlist/device vanished)
+        switch selected {
+        case .playlist(let id) where !store.playlists.contains(where: { $0.id == id }): select(.library)
+        case .device(let url) where devices.device(at: url) == nil: select(.library)
+        case .cd(let url) where cds.session(url) == nil: select(.library)
+        default: select(selected, notify: false)
+        }
+    }
+
+    func select(_ s: Source, notify: Bool = true) {
+        let node: SourceNode? = {
+            switch s {
+            case .library: return musicNode
+            case .playlist(let id): return playlistsHeader.children.first { $0.kind == .playlist(id) }
+            case .device(let url): return devicesHeader.children.first { $0.kind == .device(url) }
+            case .cd(let url): return devicesHeader.children.first { $0.kind == .cd(url) }
+            }
+        }()
+        guard let node else { return }
+        let row = outline.row(forItem: node)
+        if row >= 0 { outline.selectRowIndexes([row], byExtendingSelection: false) }
+        selected = s
+        if notify { onSelect?(s) }
+    }
+
+    func beginRename(playlist id: Int64) {
+        select(.playlist(id))
+        guard let node = playlistsHeader.children.first(where: { $0.kind == .playlist(id) }) else { return }
+        let row = outline.row(forItem: node)
+        if row >= 0 { outline.editColumn(0, row: row, with: nil, select: true) }
+    }
+
+    // MARK: Data source
+
+    func outlineView(_ o: NSOutlineView, numberOfChildrenOfItem item: Any?) -> Int {
+        (item as? SourceNode)?.children.count ?? roots.count
+    }
+    func outlineView(_ o: NSOutlineView, child index: Int, ofItem item: Any?) -> Any {
+        (item as? SourceNode)?.children[index] ?? roots[index]
+    }
+    func outlineView(_ o: NSOutlineView, isItemExpandable item: Any) -> Bool { (item as! SourceNode).kind == .header }
+    func outlineView(_ o: NSOutlineView, isGroupItem item: Any) -> Bool { (item as! SourceNode).kind == .header }
+    func outlineView(_ o: NSOutlineView, shouldSelectItem item: Any) -> Bool { (item as! SourceNode).kind != .header }
+    func outlineView(_ o: NSOutlineView, shouldShowOutlineCellForItem item: Any) -> Bool { false }
+    func outlineView(_ o: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? { AquaRowView() }
+    func outlineView(_ o: NSOutlineView, heightOfRowByItem item: Any) -> CGFloat {
+        (item as! SourceNode).kind == .header ? 22 : 20
+    }
+
+    func outlineView(_ o: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
+        let node = item as! SourceNode
+        let cell = NSTableCellView()
+        let tf = NSTextField(labelWithString: node.title)
+        tf.translatesAutoresizingMaskIntoConstraints = false
+        tf.lineBreakMode = .byTruncatingTail
+        cell.addSubview(tf)
+        cell.textField = tf
+        if node.kind == .header {
+            tf.font = .boldSystemFont(ofSize: 10)
+            tf.textColor = NSColor(white: 0.40, alpha: 1)
+            NSLayoutConstraint.activate([
+                tf.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 6),
+                tf.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -4),
+                tf.bottomAnchor.constraint(equalTo: cell.bottomAnchor, constant: -3),
+            ])
+            return cell
+        }
+        var symbol = node.kind == .library ? "music.note" : "music.note.list"
+        if case .device = node.kind { symbol = NSImage(systemSymbolName: "ipod", accessibilityDescription: nil) != nil ? "ipod" : "externaldrive.fill" }
+        if case .cd = node.kind { symbol = "opticaldisc" }
+        let iv = NSImageView(image: NSImage(systemSymbolName: symbol, accessibilityDescription: nil) ?? NSImage())
+        iv.translatesAutoresizingMaskIntoConstraints = false
+        iv.contentTintColor = node.kind == .library ? Theme.selection : NSColor(white: 0.35, alpha: 1)
+        cell.addSubview(iv)
+        cell.imageView = iv
+        tf.font = .systemFont(ofSize: 11)
+        if case .playlist = node.kind {
+            tf.isEditable = true
+            tf.delegate = self
+        }
+        if case .device(let url) = node.kind, devices.device(at: url)?.isSetUp == true {
+            tf.isEditable = true
+            tf.delegate = self
+        }
+        var trailing = cell.trailingAnchor
+        var ejectURL: URL?
+        var busy = false
+        if case .device(let url) = node.kind { ejectURL = url; busy = devices.syncingVolume == url }
+        if case .cd(let url) = node.kind { ejectURL = url; busy = cds.session(url)?.isRipping ?? false }
+        if let url = ejectURL {
+            let b = NSButton(image: NSImage(systemSymbolName: busy ? "arrow.triangle.2.circlepath" : "eject.fill",
+                                            accessibilityDescription: busy ? "Syncing" : "Eject")!,
+                             target: self, action: #selector(ejectClicked(_:)))
+            b.isBordered = false
+            b.toolTip = busy ? "Syncing…" : "Eject"
+            b.translatesAutoresizingMaskIntoConstraints = false
+            b.contentTintColor = NSColor(white: 0.3, alpha: 1)
+            b.identifier = .init(url.path)
+            cell.addSubview(b)
+            NSLayoutConstraint.activate([
+                b.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -6),
+                b.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
+                b.widthAnchor.constraint(equalToConstant: 16),
+            ])
+            trailing = b.leadingAnchor
+        }
+        NSLayoutConstraint.activate([
+            iv.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 4),
+            iv.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
+            iv.widthAnchor.constraint(equalToConstant: 16),
+            tf.leadingAnchor.constraint(equalTo: iv.trailingAnchor, constant: 4),
+            tf.trailingAnchor.constraint(equalTo: trailing, constant: -4),
+            tf.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
+        ])
+        return cell
+    }
+
+    func outlineViewSelectionDidChange(_ notification: Notification) {
+        guard let node = outline.item(atRow: outline.selectedRow) as? SourceNode else { return }
+        switch node.kind {
+        case .library: selected = .library
+        case .playlist(let id): selected = .playlist(id)
+        case .device(let url): selected = .device(url)
+        case .cd(let url): selected = .cd(url)
+        case .header: return
+        }
+        onSelect?(selected)
+    }
+
+    @objc private func ejectClicked(_ b: NSButton) {
+        guard let path = b.identifier?.rawValue else { return }
+        let url = URL(fileURLWithPath: path, isDirectory: true)
+        if cds.session(url) != nil { cds.eject(url) } else { devices.eject(url) }
+    }
+
+    // MARK: Rename / delete
+
+    func controlTextDidEndEditing(_ obj: Notification) {
+        guard let tf = obj.object as? NSTextField else { return }
+        let row = outline.row(for: tf)
+        guard row >= 0, let node = outline.item(atRow: row) as? SourceNode else { return }
+        let name = tf.stringValue.trimmingCharacters(in: .whitespaces)
+        if name.isEmpty || name == node.title { tf.stringValue = node.title; return }
+        switch node.kind {
+        case .playlist(let id): store.renamePlaylist(id, to: name)
+        case .device(let url): devices.rename(url, to: name)
+        default: break
+        }
+    }
+
+    func beginRename(device url: URL) {
+        guard let node = devicesHeader.children.first(where: { $0.kind == .device(url) }) else { return }
+        let row = outline.row(forItem: node)
+        if row >= 0 { outline.editColumn(0, row: row, with: nil, select: true) }
+    }
+
+    @objc private func renameDeviceMenu(_ item: NSMenuItem) {
+        if let url = item.representedObject as? URL { beginRename(device: url) }
+    }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        let row = outline.clickedRow >= 0 ? outline.clickedRow : outline.selectedRow
+        guard let node = outline.item(atRow: row) as? SourceNode else { return }
+        switch node.kind {
+        case .playlist:
+            menu.addItem(withTitle: "Rename", action: #selector(renameClicked), keyEquivalent: "").target = self
+            menu.addItem(withTitle: "Delete Playlist", action: #selector(deleteClicked), keyEquivalent: "").target = self
+        case .cd(let url):
+            let imp = menu.addItem(withTitle: "Import CD", action: #selector(importCDMenu(_:)), keyEquivalent: "")
+            imp.target = self
+            imp.representedObject = url
+            let ej = menu.addItem(withTitle: "Eject", action: #selector(ejectCDMenu(_:)), keyEquivalent: "")
+            ej.target = self
+            ej.representedObject = url
+        case .device(let url):
+            guard devices.device(at: url)?.isSetUp == true else { return }
+            let sync = menu.addItem(withTitle: devices.syncingVolume == url ? "Cancel Sync" : "Sync",
+                                    action: #selector(syncMenu(_:)), keyEquivalent: "")
+            sync.target = self
+            sync.representedObject = url
+            let rn = menu.addItem(withTitle: "Rename", action: #selector(renameDeviceMenu(_:)), keyEquivalent: "")
+            rn.target = self
+            rn.representedObject = url
+            let ej = menu.addItem(withTitle: "Eject", action: #selector(ejectMenu(_:)), keyEquivalent: "")
+            ej.target = self
+            ej.representedObject = url
+        default: break
+        }
+    }
+
+    @objc private func syncMenu(_ item: NSMenuItem) {
+        guard let url = item.representedObject as? URL else { return }
+        if devices.syncingVolume == url { devices.cancelSync() } else { devices.sync(url) }
+    }
+
+    @objc private func importCDMenu(_ item: NSMenuItem) { if let url = item.representedObject as? URL { cds.rip(url) } }
+    @objc private func ejectCDMenu(_ item: NSMenuItem) { if let url = item.representedObject as? URL { cds.eject(url) } }
+
+    @objc private func ejectMenu(_ item: NSMenuItem) {
+        if let url = item.representedObject as? URL { devices.eject(url) }
+    }
+
+    private func clickedPlaylist() -> Int64? {
+        let row = outline.clickedRow >= 0 ? outline.clickedRow : outline.selectedRow
+        guard let node = outline.item(atRow: row) as? SourceNode, case .playlist(let id) = node.kind else { return nil }
+        return id
+    }
+
+    @objc func renameClicked() {
+        if let id = clickedPlaylist() { beginRename(playlist: id) }
+    }
+
+    @objc func deleteClicked() {
+        guard let id = clickedPlaylist(), let p = store.playlists.first(where: { $0.id == id }) else { return }
+        let a = NSAlert()
+        a.messageText = "Delete the playlist “\(p.name)”?"
+        a.informativeText = "The songs stay in your library."
+        a.addButton(withTitle: "Delete")
+        a.addButton(withTitle: "Cancel")
+        if a.runModal() == .alertFirstButtonReturn { store.deletePlaylist(id) }
+    }
+
+    override func keyDown(with event: NSEvent) {
+        if event.keyCode == 51 || event.keyCode == 117 { deleteClicked() } else { super.keyDown(with: event) }
+    }
+
+    // MARK: Drops
+
+    func outlineView(_ o: NSOutlineView, validateDrop info: NSDraggingInfo, proposedItem item: Any?,
+                     proposedChildIndex index: Int) -> NSDragOperation {
+        guard let node = item as? SourceNode else { return [] }
+        let hasTracks = info.draggingPasteboard.types?.contains(.trackID) ?? false
+        switch node.kind {
+        case .playlist:
+            o.setDropItem(node, dropChildIndex: NSOutlineViewDropOnItemIndex)
+            return .copy
+        case .library:
+            if hasTracks { return [] }   // already in the library
+            o.setDropItem(node, dropChildIndex: NSOutlineViewDropOnItemIndex)
+            return .copy
+        case .cd: return []
+        case .device(let url):
+            guard hasTracks, devices.device(at: url)?.isSetUp == true else { return [] }
+            o.setDropItem(node, dropChildIndex: NSOutlineViewDropOnItemIndex)
+            return .copy
+        case .header:
+            if node === playlistsHeader {   // drop on "PLAYLISTS" → new playlist
+                o.setDropItem(node, dropChildIndex: NSOutlineViewDropOnItemIndex)
+                return .copy
+            }
+            return []
+        }
+    }
+
+    func outlineView(_ o: NSOutlineView, acceptDrop info: NSDraggingInfo, item: Any?, childIndex index: Int) -> Bool {
+        guard let node = item as? SourceNode else { return false }
+        let pb = info.draggingPasteboard
+        let ids = (pb.pasteboardItems ?? []).compactMap { $0.string(forType: .trackID).flatMap(Int64.init) }
+        let urls = ids.isEmpty ? (pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []) : []
+        var target: Int64?
+        switch node.kind {
+        case .playlist(let id): target = id
+        case .header: target = store.createPlaylist(name: "untitled playlist")?.id
+        case .library: break
+        case .device(let url):
+            guard !ids.isEmpty else { return false }
+            devices.addManually(ids, to: url)
+            return true
+        case .cd: return false
+        }
+        if !ids.isEmpty, let t = target { store.add(ids, toPlaylist: t); return true }
+        if !urls.isEmpty { store.importURLs(urls, addTo: target); return true }
+        return false
+    }
+}

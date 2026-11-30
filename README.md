@@ -1,0 +1,83 @@
+<p align="center"><img src="branding/social-preview.png" alt="Glir — a classic MP3 library for the Mac" width="720"></p>
+
+# Glir
+
+**A classic MP3 library for the Mac, in the spirit of iTunes before streaming.** Rip your CDs, fix your tags, keep your files organized, and sync to a real MP3 player. The first supported player is the **Innioasis Y2**.
+
+*glîr* is Sindarin for "a song, a poem".
+
+<p align="center"><img src="docs/screenshots/library.png" alt="Glir library window" width="860"></p>
+
+## Features
+- **Library:** brushed-metal window with a green "now playing" display and a sortable, striped track list. Includes search, ratings, play counts, checkboxes, and playlists you can reorder by dragging.
+- **Import:** drag in files or folders. Anything that isn't an MP3 (FLAC, AAC/M4A, WAV, AIFF, OGG, …) is converted with LAME (V0 by default). Files are copied into `~/Music/Glir/Media/Artist/Album/NN Title.mp3`.
+- **Get Info (⌘I):** edit one song or many at once (fields that differ show as "Mixed"). Tags are written into the file as ID3v2.3, the file is renamed to match, and other tag data (lyrics, ReplayGain, sort orders, …) is preserved.
+- **Look Up Online (⌘L):** finds the album on MusicBrainz and shows the changes before applying them. Matching uses track numbers, song lengths and fuzzy titles, so rips named "Track 01" still match.
+- **Get Album Artwork:** fetches covers from the Cover Art Archive, using confident matches only.
+- **Identify by Sound (⇧⌘L):** fingerprints files with Chromaprint, identifies them on AcoustID, and groups them into albums. Works even when tags are missing.
+- **CD ripping:** identifies the disc by its MusicBrainz Disc ID, lets you choose an edition, shows editable names and the cover, then imports. A CD can be shown, offered for import, or imported automatically when inserted.
+- **Device sync:**
+  - Automatic or manual; the whole library, selected playlists/artists/albums/genres, or nothing.
+  - Drag songs onto the device; capacity bar; safe eject; rename the device.
+  - Glir only ever changes files it put on the device itself.
+  - It strips macOS's hidden `._` files and won't silently overwrite a device that another library synced.
+
+| | |
+|---|---|
+| ![Look Up Online](docs/screenshots/lookup.png) | ![Device sync](docs/screenshots/device.png) |
+| ![Get Info](docs/screenshots/info.png) | ![CD import](docs/screenshots/cd.png) |
+
+## Requirements
+- macOS 14 or later (developed on macOS 26, Intel)
+- Xcode 16 or later / Swift 6 toolchain
+- [Homebrew](https://brew.sh) `ffmpeg` (`brew install ffmpeg`), for conversion and CD ripping
+- Optional: an [AcoustID application key](https://acoustid.org/new-application) for Identify by Sound
+
+## Build
+```bash
+git clone https://github.com/creedofman/glir.git && cd glir
+scripts/fetch-fpcalc.sh        # optional: downloads Chromaprint's fpcalc (LGPL) into vendor/
+scripts/build-app.sh release   # → build/Glir.app
+open build/Glir.app
+swift test                     # unit tests
+```
+The build is ad-hoc signed for running on your own Mac.
+
+## How things are stored
+| What | Where |
+|---|---|
+| Music files | `~/Music/Glir/Media/` |
+| Library database | `~/Music/Glir/Glir Library.sqlite` |
+| Per-device sync settings | `~/Music/Glir/Devices/<device-id>.json` |
+| On each device | `/.glir/device.json` (identity), `/.glir/manifest.json` (every file Glir put there), `/.metadata_never_index` |
+| Settings | macOS preferences domain `local.alex.glir` |
+
+Glir was briefly called *Crate*. On first launch it moves `~/Music/Crate` to `~/Music/Glir`, carries over its settings, and renames a device's `.crate` folder to `.glir` the next time it syncs.
+
+## Innioasis Y2 profile
+`Music/<Artist>/<Album>/NN Title.mp3`, ID3v2.3 tags, embedded art shrunk to a 500 px baseline JPEG, and playlists at `Music/<Name>.m3u` (extended M3U with paths relative to `Music/`).
+To support another player, add a `DeviceProfile` in `Sources/GlirCore/DeviceSync.swift`.
+`scripts/y2-testkit.sh` writes a test set (art sizes, tag versions, sorting, playlist path styles) for checking a new player.
+
+## Project layout
+| Path | Contents |
+|---|---|
+| `Sources/GlirCore` | No UI: models, SQLite (GRDB), ID3 reader/writer, importer/encoder, editor, device sync, MusicBrainz, CD TOC / Disc ID, AcoustID |
+| `Sources/Glir` | AppKit app: windows, controls, player, device/CD pages, lookup, settings |
+| `Tests/GlirCoreTests` | Unit tests, with MusicBrainz response fixtures |
+| `scripts/` | Build, fetch-fpcalc, dev harness, test-data generators |
+| `branding/` | Icon source, icon set, wordmark, social preview (see `branding/README.md`) |
+
+### Development harness
+`GLIR_LIBRARY_ROOT=/tmp/x` runs against a throwaway library. In that mode real devices are ignored, except one named with `GLIR_DEMO_DEVICE`.
+Other hooks: `GLIR_IMPORT`, `GLIR_PLAY`, `GLIR_SNAPSHOT`, `GLIR_DEMO_DIR`, `GLIR_DEMO_CD` (use with `scripts/make-fake-cd.sh`), `GLIR_DEMO_LOOKUP`, `GLIR_DEMO_INFO`.
+
+## Roadmap
+- Phase 2: audiobooks (M4B chapters, resume position, speed)
+- Gapless playback; smart playlists; M3U import/export
+- Verified CD rips (AccurateRip)
+- Album grid / Cover Flow-style browser, mini player
+
+## License
+MIT. See [`LICENSE`](LICENSE). Third-party components, data and services are listed in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
+Glir is an independent project, not affiliated with Apple, Innioasis, or the Tolkien Estate.

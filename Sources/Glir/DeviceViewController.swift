@@ -1,0 +1,422 @@
+import AppKit
+import GlirCore
+
+/// iTunes-style capacity bar: Music / Other / Free.
+final class CapacityBar: NSView {
+    var total: Int64 = 1 { didSet { needsDisplay = true } }
+    var music: Int64 = 0 { didSet { needsDisplay = true } }
+    var other: Int64 = 0 { didSet { needsDisplay = true } }
+    static let musicColor = NSColor(calibratedRed: 0.29, green: 0.55, blue: 0.91, alpha: 1)
+    static let otherColor = NSColor(calibratedRed: 0.97, green: 0.66, blue: 0.20, alpha: 1)
+
+    override func draw(_ dirtyRect: NSRect) {
+        let r = bounds.insetBy(dx: 1, dy: 1)
+        let path = NSBezierPath(roundedRect: r, xRadius: r.height / 2, yRadius: r.height / 2)
+        NSGradient(starting: NSColor(white: 0.97, alpha: 1), ending: NSColor(white: 0.85, alpha: 1))?.draw(in: path, angle: -90)
+        NSGraphicsContext.saveGraphicsState()
+        path.addClip()
+        let t = Double(max(total, 1))
+        var x = r.minX
+        for (bytes, color) in [(music, Self.musicColor), (other, Self.otherColor)] {
+            let w = r.width * CGFloat(Double(bytes) / t)
+            guard w > 0 else { continue }
+            let seg = NSRect(x: x, y: r.minY, width: w, height: r.height)
+            NSGradient(colorsAndLocations: (color.blended(withFraction: 0.45, of: .white)!, 0), (color, 0.5),
+                       (color.blended(withFraction: 0.2, of: .black)!, 1))?.draw(in: seg, angle: -90)
+            x += w
+        }
+        NSGraphicsContext.restoreGraphicsState()
+        NSColor(white: 0.45, alpha: 1).setStroke()
+        path.lineWidth = 1
+        path.stroke()
+    }
+}
+
+/// A one-column table of checkboxes (Playlists / Artists / Albums / Genres).
+final class CheckList: NSView, NSTableViewDataSource, NSTableViewDelegate {
+    var items: [(key: String, title: String)] = [] { didSet { table.reloadData() } }
+    var checked: Set<String> = [] { didSet { table.reloadData() } }
+    var onToggle: ((String, Bool) -> Void)?
+    var isEnabled = true { didSet { table.reloadData(); table.alphaValue = isEnabled ? 1 : 0.5 } }
+    private let table = NSTableView()
+
+    init(title: String) {
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        let label = NSTextField(labelWithString: title)
+        label.font = .boldSystemFont(ofSize: 11)
+        label.translatesAutoresizingMaskIntoConstraints = false
+        let scroll = NSScrollView()
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        scroll.hasVerticalScroller = true
+        scroll.borderType = .bezelBorder
+        let col = NSTableColumn(identifier: .init("c"))
+        col.resizingMask = .autoresizingMask
+        table.addTableColumn(col)
+        table.headerView = nil
+        table.rowHeight = 18
+        table.usesAlternatingRowBackgroundColors = true
+        table.selectionHighlightStyle = .none
+        table.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
+        table.dataSource = self
+        table.delegate = self
+        scroll.documentView = table
+        addSubview(label)
+        addSubview(scroll)
+        NSLayoutConstraint.activate([
+            label.topAnchor.constraint(equalTo: topAnchor),
+            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 2),
+            scroll.topAnchor.constraint(equalTo: label.bottomAnchor, constant: 4),
+            scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
+            scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    func numberOfRows(in tableView: NSTableView) -> Int { items.count }
+
+    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+        let b = (tableView.makeView(withIdentifier: .init("cb"), owner: nil) as? NSButton) ?? {
+            let b = NSButton(checkboxWithTitle: "", target: self, action: #selector(toggled(_:)))
+            b.identifier = .init("cb")
+            b.font = .systemFont(ofSize: 11)
+            b.lineBreakMode = .byTruncatingTail
+            return b
+        }()
+        let item = items[row]
+        b.title = item.title
+        b.state = checked.contains(item.key) ? .on : .off
+        b.tag = row
+        b.isEnabled = isEnabled
+        return b
+    }
+
+    @objc private func toggled(_ b: NSButton) {
+        guard items.indices.contains(b.tag) else { return }
+        let key = items[b.tag].key
+        if b.state == .on { checked.insert(key) } else { checked.remove(key) }
+        onToggle?(key, b.state == .on)
+    }
+}
+
+/// The device page shown when a player is selected in the source list.
+@MainActor
+final class DeviceViewController: NSViewController {
+    let devices: DeviceManager
+    let store: LibraryStore
+    var volume: URL? { didSet { refresh() } }
+
+    private let icon = NSImageView()
+    private let nameLabel = NSTextField(string: "")
+    private let detailLabel = NSTextField(labelWithString: "")
+    private let syncButton = NSButton(title: "Sync", target: nil, action: nil)
+    private let ejectButton = NSButton(title: "Eject", target: nil, action: nil)
+
+    // setup panel
+    private let setupBox = NSStackView()
+    private let setupName = NSTextField(string: "")
+    private let setupProfile = NSPopUpButton()
+
+    // settings panel
+    private let settingsBox = NSStackView()
+    private let autoSync = NSButton(checkboxWithTitle: "Sync automatically when this device is connected", target: nil, action: nil)
+    private let onlyChecked = NSButton(checkboxWithTitle: "Sync only checked songs", target: nil, action: nil)
+    private let scopeEverything = NSButton(radioButtonWithTitle: "Entire music library", target: nil, action: nil)
+    private let scopeSelected = NSButton(radioButtonWithTitle: "Selected playlists, artists, albums, and genres", target: nil, action: nil)
+    private let scopeNothing = NSButton(radioButtonWithTitle: "Nothing automatically — I'll drag songs onto it myself", target: nil, action: nil)
+    private let playlistsList = CheckList(title: "Playlists")
+    private let artistsList = CheckList(title: "Artists")
+    private let albumsList = CheckList(title: "Albums")
+    private let genresList = CheckList(title: "Genres")
+    private let manualLabel = NSTextField(labelWithString: "")
+    private let manualClear = NSButton(title: "Clear", target: nil, action: nil)
+    private let planLabel = NSTextField(labelWithString: "")
+    private let capacity = CapacityBar()
+    private let legend = NSTextField(labelWithString: "")
+
+    init(devices: DeviceManager, store: LibraryStore) {
+        self.devices = devices
+        self.store = store
+        super.init(nibName: nil, bundle: nil)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func loadView() {
+        let root = NSView()
+        root.wantsLayer = true
+        root.layer?.backgroundColor = NSColor.white.cgColor
+
+        icon.image = NSImage(systemSymbolName: "ipod", accessibilityDescription: nil)
+            ?? NSImage(systemSymbolName: "externaldrive.fill", accessibilityDescription: nil)
+        icon.symbolConfiguration = .init(pointSize: 44, weight: .light)
+        icon.contentTintColor = NSColor(white: 0.3, alpha: 1)
+        nameLabel.font = .boldSystemFont(ofSize: 18)
+        nameLabel.isBordered = false
+        nameLabel.drawsBackground = false
+        nameLabel.focusRingType = .exterior
+        nameLabel.toolTip = "Click to rename"
+        nameLabel.target = self
+        nameLabel.action = #selector(nameEdited)
+        nameLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: 220).isActive = true
+        detailLabel.font = .systemFont(ofSize: 11)
+        detailLabel.textColor = .secondaryLabelColor
+        for b in [syncButton, ejectButton] { b.bezelStyle = .rounded; b.target = self }
+        syncButton.action = #selector(syncClicked)
+        syncButton.keyEquivalent = ""
+        ejectButton.action = #selector(ejectClicked)
+
+        let titles = NSStackView(views: [nameLabel, detailLabel])
+        titles.orientation = .vertical
+        titles.alignment = .leading
+        titles.spacing = 2
+        let header = NSStackView(views: [icon, titles, NSView(), syncButton, ejectButton])
+        header.orientation = .horizontal
+        header.alignment = .centerY
+        header.spacing = 12
+
+        // --- setup panel
+        let setupText = NSTextField(wrappingLabelWithString:
+            "This looks like a music player or memory card. Set it up for Glir to sync music to it.\n" +
+            "Glir keeps its own records in a hidden “.glir” folder and only ever changes files it put there itself — anything already on the device is left alone.")
+        setupText.font = .systemFont(ofSize: 12)
+        setupProfile.addItems(withTitles: DeviceProfile.all.map(\.displayName))
+        let setupButton = NSButton(title: "Set Up", target: self, action: #selector(setUpClicked))
+        setupButton.bezelStyle = .rounded
+        setupButton.keyEquivalent = "\r"
+        let nameRow = NSStackView(views: [NSTextField(labelWithString: "Name:"), setupName,
+                                          NSTextField(labelWithString: "Device type:"), setupProfile, setupButton])
+        setupName.widthAnchor.constraint(equalToConstant: 200).isActive = true
+        setupBox.orientation = .vertical
+        setupBox.alignment = .leading
+        setupBox.spacing = 14
+        setupBox.addArrangedSubview(setupText)
+        setupBox.addArrangedSubview(nameRow)
+        setupText.widthAnchor.constraint(lessThanOrEqualToConstant: 640).isActive = true
+
+        // --- settings panel
+        for b in [autoSync, onlyChecked, scopeEverything, scopeSelected, scopeNothing] {
+            b.target = self
+            b.action = #selector(settingChanged(_:))
+            b.font = .systemFont(ofSize: 12)
+        }
+        let syncHeading = NSTextField(labelWithString: "Sync music:")
+        syncHeading.font = .boldSystemFont(ofSize: 12)
+        let lists = NSStackView(views: [playlistsList, artistsList, albumsList, genresList])
+        lists.orientation = .horizontal
+        lists.distribution = .fillEqually
+        lists.spacing = 12
+        lists.heightAnchor.constraint(greaterThanOrEqualToConstant: 160).isActive = true
+        playlistsList.onToggle = { [weak self] k, on in self?.toggle(\.playlistIds, Int64(k)!, on) }
+        artistsList.onToggle = { [weak self] k, on in self?.toggle(\.artists, k, on) }
+        albumsList.onToggle = { [weak self] k, on in self?.toggle(\.albums, k, on) }
+        genresList.onToggle = { [weak self] k, on in self?.toggle(\.genres, k, on) }
+        manualLabel.font = .systemFont(ofSize: 11)
+        manualClear.bezelStyle = .rounded
+        manualClear.controlSize = .small
+        manualClear.target = self
+        manualClear.action = #selector(clearManual)
+        let manualRow = NSStackView(views: [manualLabel, manualClear])
+        planLabel.font = .systemFont(ofSize: 11)
+        planLabel.textColor = .secondaryLabelColor
+
+        settingsBox.orientation = .vertical
+        settingsBox.alignment = .leading
+        settingsBox.spacing = 8
+        for v in [autoSync, onlyChecked, syncHeading, scopeEverything, scopeSelected, scopeNothing] as [NSView] {
+            settingsBox.addArrangedSubview(v)
+        }
+        settingsBox.setCustomSpacing(16, after: onlyChecked)
+        settingsBox.addArrangedSubview(lists)
+        settingsBox.addArrangedSubview(manualRow)
+        settingsBox.addArrangedSubview(planLabel)
+        lists.widthAnchor.constraint(equalTo: settingsBox.widthAnchor).isActive = true
+
+        capacity.translatesAutoresizingMaskIntoConstraints = false
+        legend.font = .systemFont(ofSize: 11)
+        legend.textColor = .secondaryLabelColor
+
+        for v in [header, setupBox, settingsBox, capacity, legend] as [NSView] {
+            v.translatesAutoresizingMaskIntoConstraints = false
+            root.addSubview(v)
+        }
+        NSLayoutConstraint.activate([
+            header.topAnchor.constraint(equalTo: root.topAnchor, constant: 18),
+            header.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 22),
+            header.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -22),
+            setupBox.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 22),
+            setupBox.leadingAnchor.constraint(equalTo: header.leadingAnchor),
+            setupBox.trailingAnchor.constraint(lessThanOrEqualTo: header.trailingAnchor),
+            settingsBox.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 22),
+            settingsBox.leadingAnchor.constraint(equalTo: header.leadingAnchor),
+            settingsBox.trailingAnchor.constraint(equalTo: header.trailingAnchor),
+            settingsBox.bottomAnchor.constraint(lessThanOrEqualTo: capacity.topAnchor, constant: -18),
+            capacity.leadingAnchor.constraint(equalTo: header.leadingAnchor),
+            capacity.trailingAnchor.constraint(equalTo: header.trailingAnchor),
+            capacity.heightAnchor.constraint(equalToConstant: 20),
+            capacity.bottomAnchor.constraint(equalTo: legend.topAnchor, constant: -6),
+            legend.leadingAnchor.constraint(equalTo: header.leadingAnchor),
+            legend.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -16),
+        ])
+        view = root
+
+        let nc = NotificationCenter.default
+        nc.addObserver(self, selector: #selector(refreshFromNotification), name: .devicesChanged, object: nil)
+        nc.addObserver(self, selector: #selector(refreshFromNotification), name: .syncFinished, object: nil)
+        nc.addObserver(self, selector: #selector(refreshFromNotification), name: .libraryChanged, object: nil)
+        nc.addObserver(self, selector: #selector(refreshFromNotification), name: .playlistsChanged, object: nil)
+        nc.addObserver(self, selector: #selector(syncProgress), name: .syncProgress, object: nil)
+    }
+
+    // MARK: Refresh
+
+    @objc private func refreshFromNotification() { if volume != nil { refresh() } }
+
+    func refresh() {
+        guard isViewLoaded, let url = volume, let d = devices.device(at: url) else { return }
+        if nameLabel.currentEditor() == nil { nameLabel.stringValue = d.displayName }
+        nameLabel.isEditable = d.isSetUp
+        let f = ByteCountFormatter()
+        var detail = "\(d.isSetUp ? d.profile.displayName : "Not set up") · \(f.string(fromByteCount: d.totalBytes)) · \(d.format) · \(url.path)"
+        if let last = d.settings.lastSync {
+            detail += "\nLast synced " + (Date().timeIntervalSince(last) < 60 ? "just now"
+                : RelativeDateTimeFormatter().localizedString(for: last, relativeTo: Date()))
+        }
+        detailLabel.stringValue = detail
+        setupBox.isHidden = d.isSetUp
+        settingsBox.isHidden = !d.isSetUp
+        syncButton.isHidden = !d.isSetUp
+        let busy = devices.syncingVolume == url
+        syncButton.title = busy ? "Cancel Sync" : "Sync"
+        ejectButton.isEnabled = !busy
+        if !d.isSetUp {
+            if setupName.stringValue.isEmpty { setupName.stringValue = d.volumeName }
+        } else {
+            let s = d.settings
+            autoSync.state = s.autoSync ? .on : .off
+            onlyChecked.state = s.onlyChecked ? .on : .off
+            scopeEverything.state = s.scope == .everything ? .on : .off
+            scopeSelected.state = s.scope == .selected ? .on : .off
+            scopeNothing.state = s.scope == .nothing ? .on : .off
+            let enabled = s.scope == .selected
+            let music = store.tracks.filter { $0.mediaKind == "music" }
+            playlistsList.items = store.playlists.map { (String($0.id!), $0.name) }
+            playlistsList.checked = Set(s.playlistIds.map(String.init))
+            let artistNames = Set(music.map(\.effectiveAlbumArtist).filter { !$0.isEmpty })
+                .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+            artistsList.items = artistNames.map { ($0, $0) }
+            artistsList.checked = s.artists
+            let albumKeys = Set(music.filter { !$0.album.isEmpty }.map(DeviceSettings.albumKey))
+                .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+            albumsList.items = albumKeys.map { ($0, $0) }
+            albumsList.checked = s.albums
+            let genres = Set(music.map(\.genre).filter { !$0.isEmpty }).sorted()
+            genresList.items = genres.map { ($0, $0) }
+            genresList.checked = s.genres
+            for l in [playlistsList, artistsList, albumsList, genresList] { l.isEnabled = enabled }
+            manualLabel.stringValue = s.manualTrackIds.isEmpty
+                ? "Tip: drag songs onto the device in the sidebar to add them to it."
+                : "\(s.manualTrackIds.count) song\(s.manualTrackIds.count == 1 ? "" : "s") added by dragging (always synced)."
+            manualClear.isHidden = s.manualTrackIds.isEmpty
+            if !busy { updatePlanSummary(d) }
+        }
+        let music = d.manifest.bytesOnDevice
+        let used = max(0, d.totalBytes - d.freeBytes)
+        capacity.total = d.totalBytes
+        capacity.music = min(music, used)
+        capacity.other = max(0, used - music)
+        let legendText = NSMutableAttributedString()
+        let base: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor]
+        func add(_ swatch: NSColor, _ text: String) {
+            legendText.append(NSAttributedString(string: "● ", attributes: [.font: NSFont.systemFont(ofSize: 12), .foregroundColor: swatch]))
+            legendText.append(NSAttributedString(string: text + "       ", attributes: base))
+        }
+        add(CapacityBar.musicColor, "Music \(f.string(fromByteCount: music)) (\(d.manifest.tracks.count) songs)")
+        add(CapacityBar.otherColor, "Other \(f.string(fromByteCount: max(0, used - music)))")
+        add(NSColor(white: 0.8, alpha: 1), "Free \(f.string(fromByteCount: d.freeBytes))")
+        legend.attributedStringValue = legendText
+    }
+
+    private func updatePlanSummary(_ d: DeviceInfo) {
+        let plan = devices.plan(for: d)
+        let f = ByteCountFormatter()
+        if plan.isEmpty {
+            planLabel.stringValue = "Up to date: \(plan.desired.count) songs, \(plan.playlists.filter { !$0.trackIds.isEmpty }.count) playlists."
+        } else {
+            var parts: [String] = []
+            if !plan.copies.isEmpty { parts.append("copy \(plan.copies.count) song\(plan.copies.count == 1 ? "" : "s") (\(f.string(fromByteCount: plan.bytesToCopy)))") }
+            if !plan.deletions.isEmpty { parts.append("remove \(plan.deletions.count)") }
+            planLabel.stringValue = "Next sync will " + parts.joined(separator: " and ") + "."
+            if plan.bytesToCopy - plan.bytesToFree > d.freeBytes {
+                planLabel.stringValue += "  ⚠️ Not enough free space."
+            }
+        }
+    }
+
+    @objc private func syncProgress(_ n: Notification) {
+        guard let url = volume, devices.syncingVolume == url,
+              let done = n.userInfo?["done"] as? Int, let total = n.userInfo?["total"] as? Int else { return }
+        syncButton.title = "Cancel Sync"
+        ejectButton.isEnabled = false
+        planLabel.stringValue = "Syncing… \(done) of \(total): \(n.userInfo?["name"] as? String ?? "")"
+    }
+
+    // MARK: Actions
+
+    @objc private func nameEdited() {
+        guard let url = volume else { return }
+        devices.rename(url, to: nameLabel.stringValue)
+        view.window?.makeFirstResponder(nil)
+    }
+
+    @objc private func setUpClicked() {
+        guard let url = volume else { return }
+        let name = setupName.stringValue.trimmingCharacters(in: .whitespaces)
+        let profile = DeviceProfile.all[max(0, setupProfile.indexOfSelectedItem)]
+        do {
+            try devices.setUp(url, name: name.isEmpty ? url.lastPathComponent : name, profile: profile)
+        } catch {
+            NSAlert(error: error).runModal()
+        }
+    }
+
+    @objc private func settingChanged(_ sender: NSButton) {
+        guard let url = volume else { return }
+        devices.updateSettings(url) { s in
+            switch sender {
+            case autoSync: s.autoSync = sender.state == .on
+            case onlyChecked: s.onlyChecked = sender.state == .on
+            case scopeEverything: s.scope = .everything
+            case scopeSelected: s.scope = .selected
+            case scopeNothing: s.scope = .nothing
+            default: break
+            }
+        }
+        refresh()
+    }
+
+    private func toggle<T: Hashable>(_ kp: WritableKeyPath<DeviceSettings, Set<T>>, _ value: T, _ on: Bool) {
+        guard let url = volume else { return }
+        devices.updateSettings(url) { s in
+            if on { s[keyPath: kp].insert(value) } else { s[keyPath: kp].remove(value) }
+        }
+        if let d = devices.device(at: url) { updatePlanSummary(d) }
+    }
+
+    @objc private func clearManual() {
+        guard let url = volume else { return }
+        devices.updateSettings(url) { $0.manualTrackIds = [] }
+        refresh()
+    }
+
+    @objc private func syncClicked() {
+        guard let url = volume else { return }
+        if devices.syncingVolume == url { devices.cancelSync() } else { devices.sync(url) }
+        refresh()
+    }
+
+    @objc private func ejectClicked() {
+        guard let url = volume else { return }
+        devices.eject(url)
+    }
+}

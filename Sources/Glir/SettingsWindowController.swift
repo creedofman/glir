@@ -1,0 +1,110 @@
+import AppKit
+import GlirCore
+
+/// Glir ▸ Settings…: import quality, CD behaviour, AcoustID key.
+@MainActor
+final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
+    private let encoder = NSPopUpButton()
+    private let cdAction = NSPopUpButton()
+    private let eject = NSButton(checkboxWithTitle: "Eject the CD when importing finishes", target: nil, action: nil)
+    private let keyField = NSTextField(string: "")
+    private let toolStatus = NSTextField(wrappingLabelWithString: "")
+
+    init() {
+        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 330),
+                         styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        w.title = "Glir Settings"
+        w.appearance = NSAppearance(named: .aqua)
+        super.init(window: w)
+        build()
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    private func heading(_ s: String) -> NSTextField {
+        let l = NSTextField(labelWithString: s)
+        l.font = .boldSystemFont(ofSize: 12)
+        return l
+    }
+
+    private func note(_ s: String) -> NSTextField {
+        let l = NSTextField(wrappingLabelWithString: s)
+        l.font = .systemFont(ofSize: 11)
+        l.textColor = .secondaryLabelColor
+        return l
+    }
+
+    private func build() {
+        encoder.addItems(withTitles: EncoderSetting.allCases.map(\.displayName))
+        encoder.target = self
+        encoder.action = #selector(save)
+        cdAction.addItems(withTitles: ["Show the CD", "Ask to import it", "Import it automatically"])
+        cdAction.target = self
+        cdAction.action = #selector(save)
+        eject.target = self
+        eject.action = #selector(save)
+        keyField.placeholderString = "Paste your AcoustID application key"
+        keyField.delegate = self
+        keyField.widthAnchor.constraint(equalToConstant: 300).isActive = true
+        let getKey = NSButton(title: "Get a Free Key…", target: self, action: #selector(openKeyPage))
+        getKey.bezelStyle = .rounded
+        toolStatus.font = .systemFont(ofSize: 11)
+
+        let grid = NSGridView(views: [
+            [heading("Importing"), NSGridCell.emptyContentView],
+            [NSTextField(labelWithString: "MP3 quality:"), encoder],
+            [NSGridCell.emptyContentView, note("Used when converting other formats and ripping CDs. Existing MP3s are copied as-is.")],
+            [heading("Audio CDs"), NSGridCell.emptyContentView],
+            [NSTextField(labelWithString: "When a CD is inserted:"), cdAction],
+            [NSGridCell.emptyContentView, eject],
+            [heading("Identify by Sound"), NSGridCell.emptyContentView],
+            [NSTextField(labelWithString: "AcoustID key:"), NSStackView(views: [keyField, getKey])],
+            [NSGridCell.emptyContentView, note("AcoustID identifies songs from their audio. Register a free “application” at acoustid.org (sign in, then New Application) and paste its API key here.")],
+            [NSGridCell.emptyContentView, toolStatus],
+        ])
+        grid.rowSpacing = 8
+        grid.column(at: 0).xPlacement = .trailing
+        for r in [0, 3, 6] { grid.row(at: r).topPadding = r == 0 ? 0 : 10; grid.cell(atColumnIndex: 0, rowIndex: r).xPlacement = .leading }
+        for r in [2, 8] { grid.cell(atColumnIndex: 1, rowIndex: r).contentView?.widthAnchor.constraint(equalToConstant: 360).isActive = true }
+        grid.translatesAutoresizingMaskIntoConstraints = false
+        let root = NSView()
+        root.addSubview(grid)
+        NSLayoutConstraint.activate([
+            grid.topAnchor.constraint(equalTo: root.topAnchor, constant: 20),
+            grid.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 20),
+            grid.trailingAnchor.constraint(lessThanOrEqualTo: root.trailingAnchor, constant: -20),
+            grid.bottomAnchor.constraint(lessThanOrEqualTo: root.bottomAnchor, constant: -20),
+        ])
+        window!.contentView = root
+        load()
+    }
+
+    private func load() {
+        encoder.selectItem(at: EncoderSetting.allCases.firstIndex(of: Prefs.encoder) ?? 0)
+        cdAction.selectItem(at: Prefs.CDAction.allCases.firstIndex(of: Prefs.cdAction) ?? 1)
+        eject.state = Prefs.ejectAfterImport ? .on : .off
+        keyField.stringValue = Prefs.acoustIDKey
+        let fp = Fingerprinter.fpcalc
+        toolStatus.stringValue = fp == nil ? "⚠️ fpcalc (Chromaprint) not found — identifying by sound is unavailable."
+                                           : "✓ fpcalc found (\(fp!.path.contains(".app/") ? "bundled with Glir" : fp!.path))."
+        toolStatus.textColor = fp == nil ? .systemOrange : .secondaryLabelColor
+    }
+
+    override func showWindow(_ sender: Any?) {
+        load()
+        if window?.isVisible != true { window?.center() }
+        super.showWindow(sender)
+    }
+
+    @objc private func save() {
+        Prefs.encoder = EncoderSetting.allCases[max(0, encoder.indexOfSelectedItem)]
+        Prefs.cdAction = Prefs.CDAction.allCases[max(0, cdAction.indexOfSelectedItem)]
+        Prefs.ejectAfterImport = eject.state == .on
+        Prefs.acoustIDKey = keyField.stringValue
+    }
+
+    func controlTextDidChange(_ obj: Notification) { save() }
+
+    @objc private func openKeyPage() {
+        NSWorkspace.shared.open(URL(string: "https://acoustid.org/new-application")!)
+    }
+}

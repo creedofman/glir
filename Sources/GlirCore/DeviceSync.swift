@@ -1,0 +1,485 @@
+import Foundation
+import ImageIO
+import UniformTypeIdentifiers
+
+// MARK: - Profiles
+
+/// How a particular player wants its files laid out. Adding a player = adding a profile.
+public struct DeviceProfile: Codable, Equatable {
+    public var id: String
+    public var displayName: String
+    /// Folder (relative to the volume root) that holds `Artist/Album/NN Title.mp3`.
+    public var musicFolder: String
+    /// Folder for .m3u playlists. Paths inside playlists are relative to this folder.
+    public var playlistFolder: String
+    /// Embedded cover art is shrunk to at most this many pixels on a side (baseline JPEG).
+    public var artworkMaxPixels: Int
+
+    public static let innioasisY2 = DeviceProfile(
+        id: "innioasis-y2", displayName: "Innioasis Y2",
+        musicFolder: "Music", playlistFolder: "Music", artworkMaxPixels: 500)
+
+    public static let all: [DeviceProfile] = [.innioasisY2]
+    public static func named(_ id: String) -> DeviceProfile { all.first { $0.id == id } ?? .innioasisY2 }
+}
+
+/// Written to `<volume>/.glir/device.json` so Glir recognizes the device next time.
+public struct DeviceIdentity: Codable, Equatable {
+    public var id: String
+    public var name: String
+    public var profileId: String
+    public var created: Date
+
+    public init(name: String, profileId: String) {
+        id = UUID().uuidString
+        self.name = name
+        self.profileId = profileId
+        created = Date()
+    }
+
+    /// `.glir` on the device; devices set up before the rename still have `.crate`, which is used until migrated.
+    static func metaFolder(_ root: URL) -> URL {
+        let fm = FileManager.default
+        let current = root.appendingPathComponent(".glir", isDirectory: true)
+        if fm.fileExists(atPath: current.path) { return current }
+        let legacy = root.appendingPathComponent(legacyFolderName, isDirectory: true)
+        if fm.fileExists(atPath: legacy.path) { return legacy }
+        return current
+    }
+
+    /// The folder name used when the app was called Crate.
+    static let legacyFolderName = ".crate"
+
+    /// Renames a pre-rename `.crate` folder to `.glir` (done when Glir next writes to the device).
+    public static func migrateLegacyFolder(volume root: URL) {
+        let fm = FileManager.default
+        let legacy = root.appendingPathComponent(legacyFolderName, isDirectory: true)
+        let current = root.appendingPathComponent(".glir", isDirectory: true)
+        guard fm.fileExists(atPath: legacy.path), !fm.fileExists(atPath: current.path) else { return }
+        try? fm.moveItem(at: legacy, to: current)
+        AppleDouble.remove(for: legacy)
+    }
+
+    public static func read(volume root: URL) -> DeviceIdentity? {
+        guard let d = try? Data(contentsOf: metaFolder(root).appendingPathComponent("device.json")) else { return nil }
+        return try? JSONDecoder.glir.decode(DeviceIdentity.self, from: d)
+    }
+
+    public func write(volume root: URL) throws {
+        Self.migrateLegacyFolder(volume: root)
+        let meta = Self.metaFolder(root)
+        try FileManager.default.createDirectory(at: meta, withIntermediateDirectories: true)
+        try JSONEncoder.glir.encode(self).write(to: meta.appendingPathComponent("device.json"))
+        try DeviceMarkers.ensure(volume: root)
+        AppleDouble.sweep(volume: root, manifest: SyncManifest.read(volume: root))
+    }
+}
+
+/// macOS stores extended attributes (e.g. com.apple.provenance, added to every file an app
+/// creates) on FAT volumes as hidden "._name" AppleDouble files. Players show those as broken
+/// songs, so Glir removes the ones belonging to files and folders it wrote.
+public enum AppleDouble {
+    public static func remove(for url: URL) {
+        let ad = url.deletingLastPathComponent().appendingPathComponent("._" + url.lastPathComponent)
+        try? FileManager.default.removeItem(at: ad)
+    }
+
+    /// Cleans "._" files for every Glir-owned file and each folder on the way to it.
+    public static func sweep(volume root: URL, manifest: SyncManifest) {
+        var rels = Set<String>([".glir", ".metadata_never_index", ".glir/.nomedia", ".glir/device.json", ".glir/manifest.json"])
+        for p in manifest.tracks.values.map(\.path) + manifest.playlists {
+            var parts = p.split(separator: "/").map(String.init)
+            while !parts.isEmpty {
+                rels.insert(parts.joined(separator: "/"))
+                parts.removeLast()
+            }
+        }
+        for r in rels { remove(for: root.appendingPathComponent(r)) }
+    }
+}
+
+enum DeviceMarkers {
+    /// Keeps Spotlight off the card and the player's media scanner out of `.glir`.
+    static func ensure(volume root: URL) throws {
+        let fm = FileManager.default
+        let never = root.appendingPathComponent(".metadata_never_index")
+        if !fm.fileExists(atPath: never.path) { fm.createFile(atPath: never.path, contents: Data()) }
+        let meta = DeviceIdentity.metaFolder(root)
+        try fm.createDirectory(at: meta, withIntermediateDirectories: true)
+        let nomedia = meta.appendingPathComponent(".nomedia")
+        if !fm.fileExists(atPath: nomedia.path) { fm.createFile(atPath: nomedia.path, contents: Data()) }
+    }
+}
+
+public enum SyncScope: String, Codable, CaseIterable {
+    case everything, selected, nothing
+}
+
+/// Per-device sync choices (stored on the Mac, keyed by device id).
+public struct DeviceSettings: Codable, Equatable {
+    public var autoSync = false
+    public var scope: SyncScope = .everything
+    public var onlyChecked = true
+    public var playlistIds: Set<Int64> = []
+    public var artists: Set<String> = []
+    public var albums: Set<String> = []
+    public var genres: Set<String> = []
+    /// Songs dragged onto the device; synced regardless of scope.
+    public var manualTrackIds: Set<Int64> = []
+    public var lastSync: Date?
+    public init() {}
+
+    public static func albumKey(_ t: Track) -> String { t.effectiveAlbumArtist + " — " + t.album }
+}
+
+/// What Glir has put on the device (`<volume>/.glir/manifest.json`).
+/// Glir only ever modifies or deletes files listed here.
+public struct SyncManifest: Codable, Equatable {
+    public struct Entry: Codable, Equatable {
+        public var path: String          // relative to volume root
+        public var sourceSize: Int64
+        public var sourceModified: Date
+        public var deviceSize: Int64
+    }
+    public var tracks: [String: Entry] = [:]   // key = track id
+    public var playlists: [String] = []        // relative paths of .m3u files Glir wrote
+    /// The Glir library that last synced this device.
+    public var libraryId: String?
+    public init() {}
+
+    /// True when another library has put music on this device.
+    public func belongsToAnotherLibrary(_ id: String) -> Bool {
+        libraryId != nil && libraryId != id && !tracks.isEmpty
+    }
+
+    public var bytesOnDevice: Int64 { tracks.values.reduce(0) { $0 + $1.deviceSize } }
+
+    static func url(_ root: URL) -> URL { DeviceIdentity.metaFolder(root).appendingPathComponent("manifest.json") }
+
+    public static func read(volume root: URL) -> SyncManifest {
+        guard let d = try? Data(contentsOf: url(root)),
+              let m = try? JSONDecoder.glir.decode(SyncManifest.self, from: d) else { return SyncManifest() }
+        return m
+    }
+
+    public func write(volume root: URL) throws {
+        try FileManager.default.createDirectory(at: DeviceIdentity.metaFolder(root), withIntermediateDirectories: true)
+        try JSONEncoder.glir.encode(self).write(to: Self.url(root))
+    }
+}
+
+extension JSONEncoder {
+    static var glir: JSONEncoder {
+        let e = JSONEncoder()
+        e.dateEncodingStrategy = .millisecondsSince1970
+        e.outputFormatting = [.prettyPrinted, .sortedKeys]
+        return e
+    }
+}
+extension JSONDecoder {
+    static var glir: JSONDecoder {
+        let d = JSONDecoder()
+        d.dateDecodingStrategy = .millisecondsSince1970
+        return d
+    }
+}
+
+// MARK: - Planning
+
+public struct PlaylistContent {
+    public var name: String
+    public var trackIds: [Int64]
+    public init(name: String, trackIds: [Int64]) { self.name = name; self.trackIds = trackIds }
+}
+
+public struct SyncPlan {
+    public struct Copy { public var track: Track; public var path: String }
+    public var copies: [Copy] = []
+    public var deletions: [String] = []          // device-relative paths (manifest-owned only)
+    public var deletedTrackKeys: [String] = []
+    public var keptCount = 0
+    public var desired: [Track] = []
+    public var assignedPaths: [Int64: String] = [:]
+    public var playlists: [PlaylistContent] = []
+    public var bytesToCopy: Int64 = 0
+    public var bytesToFree: Int64 = 0
+
+    public var isEmpty: Bool { copies.isEmpty && deletions.isEmpty }
+}
+
+public enum SyncPlanner {
+    /// "Music/A/B/01 X 2.mp3" has the same base as "Music/A/B/01 X.mp3".
+    static func sameBase(_ existing: String, _ wanted: String) -> Bool {
+        let e = (existing as NSString).deletingPathExtension.lowercased()
+        let w = (wanted as NSString).deletingPathExtension.lowercased()
+        if e == w { return true }
+        guard e.hasPrefix(w + " ") else { return false }
+        return Int(e.dropFirst(w.count + 1)) != nil
+    }
+
+    /// Which library tracks belong on the device, and which playlists to write.
+    public static func selection(library: [Track], playlists: [(Playlist, [Int64])],
+                                 settings s: DeviceSettings) -> ([Track], [PlaylistContent]) {
+        let music = library.filter { $0.mediaKind == "music" }
+        let pool = s.onlyChecked ? music.filter(\.enabled) : music
+        var chosen: [Track]
+        var lists: [(Playlist, [Int64])]
+        switch s.scope {
+        case .everything:
+            chosen = pool
+            lists = playlists
+        case .selected:
+            lists = playlists.filter { s.playlistIds.contains($0.0.id ?? -1) }
+            let inLists = Set(lists.flatMap(\.1))
+            chosen = pool.filter { t in
+                inLists.contains(t.id ?? -1) || s.artists.contains(t.effectiveAlbumArtist)
+                    || s.albums.contains(DeviceSettings.albumKey(t)) || (!t.genre.isEmpty && s.genres.contains(t.genre))
+            }
+        case .nothing:
+            chosen = []
+            lists = []
+        }
+        var have = Set(chosen.compactMap(\.id))
+        for t in music where s.manualTrackIds.contains(t.id ?? -1) && !have.contains(t.id!) {
+            chosen.append(t); have.insert(t.id!)
+        }
+        let contents = lists.map { p in PlaylistContent(name: p.0.name, trackIds: p.1.filter { have.contains($0) }) }
+        return (chosen, contents)
+    }
+
+    public static func plan(desired: [Track], playlists: [PlaylistContent], manifest: SyncManifest,
+                            profile: DeviceProfile, volume root: URL) -> SyncPlan {
+        let fm = FileManager.default
+        var plan = SyncPlan()
+        plan.desired = desired
+        plan.playlists = playlists
+        let owned = Set(manifest.tracks.values.map { $0.path.lowercased() })
+        var taken = Set<String>()        // lower-cased: FAT is case-insensitive
+        let ordered = desired.sorted { a, b in
+            let k1 = [a.effectiveAlbumArtist, a.album].joined(separator: "\u{1}")
+            let k2 = [b.effectiveAlbumArtist, b.album].joined(separator: "\u{1}")
+            if k1 != k2 { return k1.localizedStandardCompare(k2) == .orderedAscending }
+            if (a.discNumber ?? 1) != (b.discNumber ?? 1) { return (a.discNumber ?? 1) < (b.discNumber ?? 1) }
+            return (a.trackNumber ?? 0) < (b.trackNumber ?? 0)
+        }
+        // Keep what is already correct first so its paths are reserved.
+        var needsCopy: [Track] = []
+        for t in ordered {
+            guard let id = t.id else { continue }
+            let want = profile.musicFolder + "/" + FileNaming.relativePath(for: t)
+            if let e = manifest.tracks[String(id)],
+               sameBase(e.path, want),
+               e.sourceSize == t.fileSize,
+               abs(e.sourceModified.timeIntervalSince(t.dateModified)) < 1,
+               fm.fileExists(atPath: root.appendingPathComponent(e.path).path) {
+                taken.insert(e.path.lowercased())
+                plan.assignedPaths[id] = e.path
+                plan.keptCount += 1
+            } else {
+                needsCopy.append(t)
+            }
+        }
+        for t in needsCopy {
+            let id = t.id!
+            let base = profile.musicFolder + "/" + FileNaming.relativePath(for: t)
+            let path = FileNaming.unique(base) { candidate in
+                let l = candidate.lowercased()
+                // taken in this plan, or an existing file Glir didn't put there (never overwrite those)
+                return taken.contains(l) || (!owned.contains(l) && fm.fileExists(atPath: root.appendingPathComponent(candidate).path))
+            }
+            taken.insert(path.lowercased())
+            plan.assignedPaths[id] = path
+            plan.copies.append(.init(track: t, path: path))
+            plan.bytesToCopy += t.fileSize
+        }
+        // Manifest entries not kept as-is: the track left the device, changed, or moved.
+        let copying = Set(plan.copies.compactMap(\.track.id))
+        for (key, e) in manifest.tracks {
+            let id = Int64(key) ?? -1
+            if plan.assignedPaths[id] == e.path && !copying.contains(id) { continue }
+            plan.deletedTrackKeys.append(key)
+            plan.bytesToFree += e.deviceSize
+            // if a new copy lands on the same path it simply overwrites; otherwise remove the file
+            if !taken.contains(e.path.lowercased()) { plan.deletions.append(e.path) }
+        }
+        return plan
+    }
+}
+
+// MARK: - Executing
+
+public struct SyncProgress {
+    public var done: Int
+    public var total: Int
+    public var current: String
+}
+
+public enum SyncError: Error, LocalizedError {
+    case notEnoughSpace(needed: Int64, available: Int64)
+    case cancelled
+    public var errorDescription: String? {
+        switch self {
+        case .notEnoughSpace(let n, let a):
+            let f = ByteCountFormatter()
+            return "Not enough space on the device: this sync needs \(f.string(fromByteCount: n)) but only \(f.string(fromByteCount: a)) is free."
+        case .cancelled: return "Sync was cancelled."
+        }
+    }
+}
+
+public final class SyncEngine: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _cancelled = false
+    public var isCancelled: Bool {
+        get { lock.lock(); defer { lock.unlock() }; return _cancelled }
+        set { lock.lock(); _cancelled = newValue; lock.unlock() }
+    }
+
+    public init() {}
+
+    /// Applies a plan. Saves the manifest as it goes so an interrupted sync resumes cleanly.
+    @discardableResult
+    public func run(_ plan: SyncPlan, manifest start: SyncManifest, profile: DeviceProfile,
+                    volume root: URL, mediaRoot: URL, availableBytes: Int64?, libraryID: String? = nil,
+                    progress: (SyncProgress) -> Void) throws -> SyncManifest {
+        let fm = FileManager.default
+        var manifest = start
+        if let libraryID { manifest.libraryId = libraryID }
+        if let avail = availableBytes {
+            let needed = plan.bytesToCopy - plan.bytesToFree
+            if needed > avail - 50_000_000 { throw SyncError.notEnoughSpace(needed: needed, available: avail) }
+        }
+        DeviceIdentity.migrateLegacyFolder(volume: root)
+        try DeviceMarkers.ensure(volume: root)
+        removeStaleTempFiles(in: root.appendingPathComponent(profile.musicFolder))
+        let total = plan.deletions.count + plan.copies.count + 1
+        var done = 0
+
+        // 1. deletions (only manifest-owned files)
+        for key in plan.deletedTrackKeys { manifest.tracks.removeValue(forKey: key) }
+        for path in plan.deletions {
+            if isCancelled { try manifest.write(volume: root); throw SyncError.cancelled }
+            progress(SyncProgress(done: done, total: total, current: "Removing " + (path as NSString).lastPathComponent))
+            let u = root.appendingPathComponent(path)
+            try? fm.removeItem(at: u)
+            pruneEmptyFolders(from: u.deletingLastPathComponent(), stopAt: root.appendingPathComponent(profile.musicFolder))
+            done += 1
+        }
+        try manifest.write(volume: root)
+
+        // 2. copies, re-tagged for the device
+        for (i, c) in plan.copies.enumerated() {
+            if isCancelled { try manifest.write(volume: root); throw SyncError.cancelled }
+            progress(SyncProgress(done: done, total: total, current: c.track.title))
+            let src = mediaRoot.appendingPathComponent(c.track.relativePath)
+            let dest = root.appendingPathComponent(c.path)
+            try fm.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let data = try Data(contentsOf: src)
+            let art = ID3Reader.read(url: src)?.artwork.flatMap { ArtworkResizer.deviceJPEG($0, maxPixels: profile.artworkMaxPixels) }
+            var out = ID3Writer.build(c.track.makeTag(artwork: art), padding: 256)
+            out.append(ID3Writer.stripTags(data))
+            let tmp = dest.deletingLastPathComponent().appendingPathComponent(".glir-" + UUID().uuidString + ".tmp")
+            try out.write(to: tmp)
+            AppleDouble.remove(for: tmp)
+            if fm.fileExists(atPath: dest.path) { try fm.removeItem(at: dest) }
+            try fm.moveItem(at: tmp, to: dest)
+            AppleDouble.remove(for: dest)
+            manifest.tracks[String(c.track.id!)] = .init(path: c.path, sourceSize: c.track.fileSize,
+                                                          sourceModified: c.track.dateModified, deviceSize: Int64(out.count))
+            done += 1
+            if i % 20 == 19 { try manifest.write(volume: root) }
+        }
+
+        // 3. playlists
+        progress(SyncProgress(done: done, total: total, current: "Writing playlists"))
+        for p in manifest.playlists { try? fm.removeItem(at: root.appendingPathComponent(p)) }
+        manifest.playlists = []
+        var usedNames = Set<String>()
+        for pl in plan.playlists where !pl.trackIds.isEmpty {
+            var name = FileNaming.sanitize(pl.name, maxLength: 60)
+            var n = 2
+            while usedNames.contains(name.lowercased()) { name = FileNaming.sanitize(pl.name, maxLength: 56) + " \(n)"; n += 1 }
+            usedNames.insert(name.lowercased())
+            let rel = (profile.playlistFolder.isEmpty ? "" : profile.playlistFolder + "/") + name + ".m3u"
+            let tracksById = Dictionary(uniqueKeysWithValues: plan.desired.compactMap { t in t.id.map { ($0, t) } })
+            let body = M3U.render(entries: pl.trackIds.compactMap { id -> (Track, String)? in
+                guard let t = tracksById[id], let path = manifest.tracks[String(id)]?.path else { return nil }
+                return (t, M3U.relative(path, from: profile.playlistFolder))
+            })
+            let u = root.appendingPathComponent(rel)
+            try fm.createDirectory(at: u.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(body.utf8).write(to: u)
+            AppleDouble.remove(for: u)
+            manifest.playlists.append(rel)
+        }
+        try manifest.write(volume: root)
+        AppleDouble.sweep(volume: root, manifest: manifest)
+        Darwin.sync()
+        progress(SyncProgress(done: total, total: total, current: "Done"))
+        return manifest
+    }
+
+    /// Half-written copies left by an interrupted sync (ours only: ".glir-…tmp", or ".crate-…tmp" from before the rename).
+    func removeStaleTempFiles(in folder: URL) {
+        let fm = FileManager.default
+        guard let e = fm.enumerator(at: folder, includingPropertiesForKeys: nil) else { return }
+        while let u = e.nextObject() as? URL {
+            let n = u.lastPathComponent
+            if (n.hasPrefix(".glir-") || n.hasPrefix(".crate-") || n.hasPrefix("._.glir-") || n.hasPrefix("._.crate-")) && n.hasSuffix(".tmp") {
+                try? fm.removeItem(at: u)
+            }
+        }
+    }
+
+    private func pruneEmptyFolders(from dir: URL, stopAt: URL) {
+        let fm = FileManager.default
+        var d = dir.standardizedFileURL
+        let stop = stopAt.standardizedFileURL.path
+        while d.path.hasPrefix(stop), d.path != stop {
+            let contents = (try? fm.contentsOfDirectory(atPath: d.path)) ?? ["x"]
+            guard contents.allSatisfy({ $0 == ".DS_Store" || $0.hasPrefix("._") }) else { break }
+            try? fm.removeItem(at: d)
+            d = d.deletingLastPathComponent()
+        }
+    }
+}
+
+// MARK: - Helpers
+
+public enum M3U {
+    public static func render(entries: [(Track, String)]) -> String {
+        var s = "#EXTM3U\n"
+        for (t, path) in entries {
+            let who = t.artist.isEmpty ? t.title : "\(t.artist) - \(t.title)"
+            s += "#EXTINF:\(Int(t.duration.rounded())),\(who)\n\(path)\n"
+        }
+        return s
+    }
+
+    /// Path of `target` (relative to volume root) as seen from `folder` (also relative to root).
+    public static func relative(_ target: String, from folder: String) -> String {
+        let t = target.split(separator: "/").map(String.init)
+        let f = folder.split(separator: "/").map(String.init)
+        var i = 0
+        while i < f.count, i < t.count - 1, f[i] == t[i] { i += 1 }
+        return (Array(repeating: "..", count: f.count - i) + t[i...]).joined(separator: "/")
+    }
+}
+
+public enum ArtworkResizer {
+    /// Downscales (never upscales) to a baseline JPEG no larger than `maxPixels` on a side.
+    public static func deviceJPEG(_ data: Data, maxPixels: Int) -> Data? {
+        guard let src = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        let opts: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixels,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+        ]
+        guard let img = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary) else { return nil }
+        let out = NSMutableData()
+        guard let dest = CGImageDestinationCreateWithData(out, UTType.jpeg.identifier as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(dest, img, [kCGImageDestinationLossyCompressionQuality: 0.85] as CFDictionary)
+        guard CGImageDestinationFinalize(dest) else { return nil }
+        return out as Data
+    }
+}

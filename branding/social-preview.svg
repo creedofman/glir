@@ -1,0 +1,142 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="640" viewBox="0 0 1280 640" xmlns:c2pa="http://c2pa.org/manifest">
+<defs>
+  <linearGradient id="bgsky" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#0b1633"/><stop offset="0.6" stop-color="#173a6b"/><stop offset="1" stop-color="#2a6a8f"/>
+  </linearGradient>
+</defs>
+<rect width="1280" height="640" fill="url(#bgsky)"/>
+<g opacity="0.8">
+  <circle cx="700" cy="90" r="2" fill="#dfe8ff"/><circle cx="1180" cy="140" r="1.6" fill="#dfe8ff"/>
+  <circle cx="980" cy="70" r="1.4" fill="#dfe8ff"/><circle cx="1110" cy="520" r="1.5" fill="#dfe8ff"/>
+  <circle cx="820" cy="560" r="1.3" fill="#dfe8ff"/>
+</g>
+<g transform="translate(40 40) scale(0.546875)">
+<defs>
+  <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#0b1633"/><stop offset="0.55" stop-color="#173a6b"/><stop offset="1" stop-color="#2a6a8f"/>
+  </linearGradient>
+  <radialGradient id="glow" cx="0.5" cy="0.52" r="0.5">
+    <stop offset="0" stop-color="#9fd8ff" stop-opacity="0.45"/><stop offset="1" stop-color="#9fd8ff" stop-opacity="0"/>
+  </radialGradient>
+  <linearGradient id="cliff" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#0d2140"/><stop offset="1" stop-color="#071226"/>
+  </linearGradient>
+  <linearGradient id="fall" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#bfe9ff" stop-opacity="0.9"/><stop offset="1" stop-color="#bfe9ff" stop-opacity="0.05"/>
+  </linearGradient>
+  <radialGradient id="silver" cx="0.42" cy="0.36" r="0.75">
+    <stop offset="0" stop-color="#ffffff"/><stop offset="0.55" stop-color="#e3e8ef"/><stop offset="1" stop-color="#a9b3c2"/>
+  </radialGradient>
+  <linearGradient id="body" x1="0" y1="0" x2="0.3" y2="1">
+    <stop offset="0" stop-color="#ffffff"/><stop offset="0.5" stop-color="#e4e9f0"/><stop offset="1" stop-color="#b9c2cf"/>
+  </linearGradient>
+  <radialGradient id="wheel" cx="0.4" cy="0.3" r="0.8">
+    <stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#cdd4de"/>
+  </radialGradient>
+  <linearGradient id="screen" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#1d4f86"/><stop offset="1" stop-color="#0d2a52"/>
+  </linearGradient>
+  <linearGradient id="artTile" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#2a6a8f"/><stop offset="1" stop-color="#0b1633"/>
+  </linearGradient>
+  <linearGradient id="noteFill" x1="0" y1="0" x2="0.35" y2="1">
+    <stop offset="0" stop-color="#8fe6ff"/><stop offset="0.45" stop-color="#2f9bf0"/><stop offset="1" stop-color="#0f4fbf"/>
+  </linearGradient>
+  <linearGradient id="gloss" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#ffffff" stop-opacity="0.75"/><stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+  </linearGradient>
+  <filter id="blur18"><feGaussianBlur stdDeviation="18"/></filter>
+  <filter id="soft" x="-20%" y="-20%" width="140%" height="140%">
+    <feDropShadow dx="0" dy="10" stdDeviation="14" flood-color="#000" flood-opacity="0.45"/>
+  </filter>
+  <filter id="tile" x="-10%" y="-10%" width="120%" height="125%">
+    <feDropShadow dx="0" dy="12" stdDeviation="14" flood-color="#000" flood-opacity="0.35"/>
+  </filter>
+  <filter id="starGlow" x="-100%" y="-100%" width="300%" height="300%">
+    <feGaussianBlur stdDeviation="9" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+  </filter>
+  <clipPath id="tileClip"><rect x="100" y="100" width="824" height="824" rx="186"/></clipPath>
+  <mask id="discMask">
+    <circle cx="498" cy="528" r="292" fill="#fff"/><circle cx="498" cy="528" r="44" fill="#000"/>
+  </mask>
+</defs>
+
+<!-- tile: twilight over a hidden valley -->
+<g filter="url(#tile)">
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#sky)"/>
+</g>
+<g clip-path="url(#tileClip)">
+  <rect x="100" y="100" width="824" height="824" fill="url(#glow)"/>
+  <circle cx="232" cy="214" r="2.6" fill="#dfe8ff" opacity="0.85"/>
+<circle cx="330" cy="168" r="1.8" fill="#dfe8ff" opacity="0.85"/>
+<circle cx="612" cy="158" r="2.2" fill="#dfe8ff" opacity="0.85"/>
+<circle cx="842" cy="330" r="2.0" fill="#dfe8ff" opacity="0.85"/>
+<circle cx="180" cy="388" r="1.6" fill="#dfe8ff" opacity="0.85"/>
+<circle cx="868" cy="210" r="1.5" fill="#dfe8ff" opacity="0.85"/>
+<circle cx="420" cy="236" r="1.4" fill="#dfe8ff" opacity="0.85"/>
+<circle cx="770" cy="160" r="1.7" fill="#dfe8ff" opacity="0.85"/>
+<circle cx="205" cy="290" r="1.3" fill="#dfe8ff" opacity="0.85"/>
+  <path d="M100,690 C150,660 190,600 230,610 C262,618 270,700 300,760 L330,924 L100,924 Z" fill="url(#cliff)"/>
+  <path d="M924,640 C880,628 846,580 806,598 C770,614 770,700 742,770 L700,924 L924,924 Z" fill="url(#cliff)"/>
+  <rect x="771" y="612" width="7" height="312" fill="url(#fall)" opacity="0.8"/>
+  <rect x="782" y="640" width="3" height="284" fill="url(#fall)" opacity="0.5"/>
+  <path d="M100,860 C300,830 720,830 924,860 L924,924 L100,924 Z" fill="#06101f" opacity="0.65"/>
+  <!-- top sheen of the tile -->
+  <rect x="100" y="100" width="824" height="300" fill="url(#gloss)" opacity="0.10"/>
+</g>
+
+<!-- the player: generic click-wheel MP3 player (Y2-style), no logos -->
+<g filter="url(#soft)" transform="translate(36 0)">
+  <rect x="262" y="176" width="330" height="668" rx="58" fill="url(#body)"/>
+  <rect x="262" y="176" width="330" height="668" rx="58" fill="none" stroke="#7d889b" stroke-width="4"/>
+  <rect x="270" y="184" width="314" height="652" rx="52" fill="none" stroke="#ffffff" stroke-width="4" opacity="0.7"/>
+  <rect x="254" y="300" width="10" height="70" rx="4" fill="#aeb7c4" stroke="#7d889b" stroke-width="2"/>
+  <!-- screen -->
+  <rect x="292" y="214" width="270" height="226" rx="14" fill="#0b1633" stroke="#5a6578" stroke-width="3"/>
+  <rect x="300" y="222" width="254" height="210" rx="10" fill="url(#screen)"/>
+  <rect x="316" y="244" width="78" height="78" rx="8" fill="url(#artTile)"/>
+  <path d="M355.0,263.0 L356.9,278.4 L362.8,275.2 L359.6,281.1 L375.0,283.0 L359.6,284.9 L362.8,290.8 L356.9,287.6 L355.0,303.0 L353.1,287.6 L347.2,290.8 L350.4,284.9 L335.0,283.0 L350.4,281.1 L347.2,275.2 L353.1,278.4 Z" fill="#ffffff" opacity="0.95"/>
+  <rect x="408" y="252" width="128" height="14" rx="7" fill="#dcecff" opacity="0.9"/>
+  <rect x="408" y="278" width="96" height="11" rx="5.5" fill="#9cc3ea" opacity="0.8"/>
+  <rect x="408" y="300" width="112" height="11" rx="5.5" fill="#9cc3ea" opacity="0.55"/>
+  <rect x="316" y="356" width="222" height="10" rx="5" fill="#26466f"/>
+  <rect x="316" y="356" width="132" height="10" rx="5" fill="#7fd0ff"/>
+  <circle cx="448" cy="361" r="9" fill="#ffffff"/>
+  <rect x="300" y="222" width="254" height="96" rx="10" fill="url(#gloss)" opacity="0.18"/>
+  <!-- click wheel -->
+  <circle cx="427" cy="646" r="140" fill="url(#wheel)" stroke="#8d97a8" stroke-width="3"/>
+  <circle cx="427" cy="646" r="128" fill="none" stroke="#ffffff" stroke-width="3" opacity="0.6"/>
+  <circle cx="427" cy="646" r="52" fill="url(#body)" stroke="#8d97a8" stroke-width="3"/>
+  <path d="M407,544 h40" stroke="#7d889b" stroke-width="5" stroke-linecap="round"/>
+  <path d="M402,739 l16,11 l-16,11 z M426,740 h6 v20 h-6 z M437,740 h6 v20 h-6 z" fill="#7d889b"/>
+  <path d="M326,636 l-14,10 l14,10 z M312,636 v20 M528,636 l14,10 l-14,10 z M542,636 v20" stroke="#7d889b" stroke-width="4" fill="#7d889b" stroke-linejoin="round"/>
+</g>
+
+<!-- the note, with an elven leaf for a flag -->
+<g filter="url(#soft)" transform="translate(300 200) scale(0.74)">
+  <g id="note">
+    <ellipse cx="438" cy="690" rx="82" ry="60" transform="rotate(-22 438 690)" fill="url(#noteFill)"/>
+    <rect x="497" y="312" width="27" height="380" rx="10" fill="url(#noteFill)"/>
+    <path d="M500,322 C585,268 712,330 724,506 C672,500 590,470 522,430 Z" fill="url(#noteFill)"/>
+  </g>
+  <!-- outline + leaf vein + gloss -->
+  <ellipse cx="438" cy="690" rx="82" ry="60" transform="rotate(-22 438 690)" fill="none" stroke="#0a3a8e" stroke-width="5"/>
+  <path d="M500,322 C585,268 712,330 724,506 C672,500 590,470 522,430 Z" fill="none" stroke="#0a3a8e" stroke-width="5" stroke-linejoin="round"/>
+  <path d="M497,326 L497,690 M524,432 L524,690" stroke="#0a3a8e" stroke-width="5"/>
+  <path d="M516,352 C600,362 676,420 716,498" fill="none" stroke="#d9f6ff" stroke-width="5" stroke-linecap="round" opacity="0.9"/>
+  <path d="M566,358 L596,318 M566,358 L586,410 M622,378 L660,336 M622,378 L636,436 M670,414 L700,384 M670,414 L676,462" stroke="#d9f6ff" stroke-width="3.2" stroke-linecap="round" opacity="0.65"/>
+  <ellipse cx="418" cy="668" rx="44" ry="20" transform="rotate(-22 418 668)" fill="url(#gloss)" opacity="0.9"/>
+  <rect x="502" y="330" width="8" height="330" rx="4" fill="#fff" opacity="0.45"/>
+</g>
+
+<!-- the evening star -->
+<g filter="url(#starGlow)">
+  <path d="M762.0,180.0 L767.7,236.1 L789.2,222.8 L775.9,244.3 L832.0,250.0 L775.9,255.7 L789.2,277.2 L767.7,263.9 L762.0,320.0 L756.3,263.9 L734.8,277.2 L748.1,255.7 L692.0,250.0 L748.1,244.3 L734.8,222.8 L756.3,236.1 Z" fill="#ffffff"/>
+  <circle cx="762" cy="250" r="11" fill="#ffffff"/>
+</g>
+</g>
+<text x="640" y="320" font-family="Cardo" font-size="200" fill="#f4f8ff" letter-spacing="6">Glir</text>
+<text x="646" y="392" font-family="Fira Sans" font-weight="300" font-size="34" fill="#bcd6f2">A classic MP3 library for the Mac</text>
+<text x="646" y="440" font-family="Fira Sans" font-weight="300" font-size="26" fill="#8fb4d8">rip · tag · organize · sync to your player</text>
+<text x="646" y="540" font-family="Cardo" font-style="italic" font-size="24" fill="#7f9fc4">glîr (Sindarin): a song, a poem</text>
+<metadata><c2pa:manifest>AAAWgmp1bWIAAAAeanVtZGMycGEAEQAQgAAAqgA4m3EDYzJwYQAAABZcanVtYgAAAEdqdW1kYzJtYQARABCAAACqADibcQN1cm46YzJwYTo1NDY3OTAwMy00NWQ1LTQ4YTgtYTk0YS1hZGZhMzBjNDRmYmIAAAADl2p1bWIAAAApanVtZGMyYXMAEQAQgAAAqgA4m3EDYzJwYS5hc3NlcnRpb25zAAAAALxqdW1iAAAARGp1bWRjYm9yABEAEIAAAKoAOJtxE2MycGEuaW5ncmVkaWVudC52MwAAAAAYYzJzaOTW3hDSpvLesUsnnOTp6gQAAABwY2JvcqNpZGM6Zm9ybWF0bWltYWdlL3N2Zyt4bWxqaW5zdGFuY2VJRHgseG1wOmlpZDphYTk5ZmQ3ZC0zMjNmLTQzODQtYTc0NC0xYmNlM2I5MzU5MjlscmVsYXRpb25zaGlwaHBhcmVudE9mAAAB4mp1bWIAAABBanVtZGNib3IAEQAQgAAAqgA4m3ETYzJwYS5hY3Rpb25zLnYyAAAAABhjMnNo9dwPL3sW6IR2tGg3qn2bVgAAAZljYm9yomdhY3Rpb25zgqJmYWN0aW9ua2MycGEub3BlbmVkanBhcmFtZXRlcnOha2luZ3JlZGllbnRzgaJjdXJseC1zZWxmI2p1bWJmPWMycGEuYXNzZXJ0aW9ucy9jMnBhLmluZ3JlZGllbnQudjNkaGFzaFggq2aYUJaONivnr+O1IHe2OkTMvubTvJFCAmR5c6Upy66kZmFjdGlvbngdY29tLmFudGhyb3BpYy5jbGF1ZGUucHJvdmlkZWRqcGFyYW1ldGVyc6F4H2NvbS5hbnRocm9waWMub3JpZ2luLWNvbmZpZGVuY2VndW5rbm93bmtkZXNjcmlwdGlvbnhmQ2xhdWRlIHByb3ZpZGVkIHRoaXMgZmlsZSBhdCB0aGUgcmVxdWVzdCBvZiBhIHVzZXIgYW5kIG1heSBoYXZlIGNyZWF0ZWQgb3IgbW9kaWZpZWQgdGhlIGZpbGUgY29udGVudHMubXNvZnR3YXJlQWdlbnShZG5hbWVmQ2xhdWRlcmFsbEFjdGlvbnNJbmNsdWRlZPUAAADIanVtYgAAAEBqdW1kY2JvcgARABCAAACqADibcRNjMnBhLmhhc2guZGF0YQAAAAAYYzJzaFCUsg1bhgvkJu7yYricJq0AAACAY2JvcqVjYWxnZnNoYTI1NmNwYWRMAAAAAAAAAAAAAAAAZGhhc2hYIBTGG9fYXM0KgzDTWaItfGhsLcmrN7J+CHNkRywcz8AqZG5hbWVuanVtYmYgbWFuaWZlc3RqZXhjbHVzaW9uc4GiZXN0YXJ0GSWJZmxlbmd0aBkeBAAAAj5qdW1iAAAAJ2p1bWRjMmNsABEAEIAAAKoAOJtxA2MycGEuY2xhaW0udjIAAAACD2Nib3KlY2FsZ2ZzaGEyNTZpc2lnbmF0dXJleE1zZWxmI2p1bWJmPS9jMnBhL3VybjpjMnBhOjU0Njc5MDAzLTQ1ZDUtNDhhOC1hOTRhLWFkZmEzMGM0NGZiYi9jMnBhLnNpZ25hdHVyZWppbnN0YW5jZUlEeCx4bXA6aWlkOmZjZjAxYzQwLWRhNzctNDVmMy04N2QxLTgwMzlmYWRiNDVmMnJjcmVhdGVkX2Fzc2VydGlvbnODomN1cmx4LXNlbGYjanVtYmY9YzJwYS5hc3NlcnRpb25zL2MycGEuaW5ncmVkaWVudC52M2RoYXNoWCCrZphQlo42K+ev47Ugd7Y6RMy+5tO8kUICZHlzpSnLrqJjdXJseCpzZWxmI2p1bWJmPWMycGEuYXNzZXJ0aW9ucy9jMnBhLmFjdGlvbnMudjJkaGFzaFgg7ZLMT/lKBVxZzCENjwRht53J6Bk1KFGF2VJOw46Nf1WiY3VybHgpc2VsZiNqdW1iZj1jMnBhLmFzc2VydGlvbnMvYzJwYS5oYXNoLmRhdGFkaGFzaFgggbyBt3BQrSgHH3Bneyak9m70HTM1Hz8CgFPNVsDPPLh0Y2xhaW1fZ2VuZXJhdG9yX2luZm+jZG5hbWVvQW50aHJvcGljIEZpbGVzZ3ZlcnNpb25lMS4wLjBrc3BlY1ZlcnNpb25lMi40LjAAABA4anVtYgAAAChqdW1kYzJjcwARABCAAACqADibcQNjMnBhLnNpZ25hdHVyZQAAABAIY2JvctKEWQISogEmGCFZAgowggIGMIIBjaADAgECAhRA5aAK7sI50L64g/oGQgU9Z1UTADAKBggqhkjOPQQDAzBJMRcwFQYDVQQKEw5BbnRocm9waWMsIFBCQzEuMCwGA1UEAxMlQW50aHJvcGljIENvbnRlbnQgQ3JlZGVudGlhbHMgUm9vdCBDQTAeFw0yNjA4MDcxODQzNTZaFw0yODA4MDYxOTQzNTZaMEQxFzAVBgNVBAoTDkFudGhyb3BpYywgUEJDMSkwJwYDVQQDEyBBbnRocm9waWMgQ2xhdWRlIENvbnRlbnQgU2lnbmluZzBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABJh6CmvLUBgFFNU0vUKlOVtE6djd17L5SuwX0LemFisBM3dkd/3cyjxFA3Qo5S46fX0/ihY0VZ7mfb9KF703t5OjWDBWMA4GA1UdDwEB/wQEAwIHgDAVBgNVHSUEDjAMBgorBgEEAYPoXgIBMAwGA1UdEwEB/wQCMAAwHwYDVR0jBBgwFoAUzlHiBIFOZFsj+OPEz5o+nMHXXMIwCgYIKoZIzj0EAwMDZwAwZAIwMXMdFJ4BetLLVY7ORuE9noqbbAZOZn/aArXyTwFAZfKrPzxF2vPoJNf1+UCdg1XGAjBwX1zd9WGqYkqmL5SFqw1QySjr1zJfpJM9+1rdDwSPLMOPOjKuiXjoU/pUUeG9RwmhY3BhZFkNngAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAPZYQBv4oE/FtNhl+sXCB3zWZf0HWFJi0snDPY8TjZ5UEC5QfFvC3W82v8Vpffi/BwxGl6DVSAvVt59qQf+fmQuwj94=</c2pa:manifest></metadata></svg>
