@@ -1,0 +1,89 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE dictionary SYSTEM "file://localhost/System/Library/DTDs/sdef.dtd">
+<dictionary title="Glir Terminology">
+
+  <suite name="Standard Suite" code="????" description="Common commands for all applications.">
+    <command name="quit" code="aevtquit" description="Quit Glir.">
+      <cocoa class="NSQuitCommand"/>
+    </command>
+    <command name="count" code="corecnte" description="Return the number of elements of a particular class within an object.">
+      <cocoa class="NSCountCommand"/>
+      <direct-parameter type="specifier" requires-access="r" description="The objects to count."/>
+      <parameter name="each" code="kocl" type="type" optional="yes" description="The class of objects to be counted."><cocoa key="ObjectClass"/></parameter>
+      <result type="integer" description="The count."/>
+    </command>
+    <command name="exists" code="coredoex" description="Verify that an object exists.">
+      <cocoa class="NSExistsCommand"/>
+      <direct-parameter type="any" requires-access="r" description="The object(s) to check."/>
+      <result type="boolean" description="Did the object(s) exist?"/>
+    </command>
+  </suite>
+
+  <suite name="Glir Suite" code="Glir" description="Control playback and browse the Glir library.">
+    <enumeration name="player state" code="GlPs">
+      <enumerator name="stopped" code="GlSt"/>
+      <enumerator name="playing" code="GlPl"/>
+      <enumerator name="paused" code="GlPa"/>
+    </enumeration>
+
+    <command name="play" code="GlirPlay" description="Start playing, resume, or play a song or playlist.">
+      <cocoa class="GlirScriptCommand"/>
+      <direct-parameter type="specifier" optional="yes" description="A track or playlist to play."/>
+    </command>
+    <command name="pause" code="GlirPaus" description="Pause playback.">
+      <cocoa class="GlirScriptCommand"/>
+    </command>
+    <command name="playpause" code="GlirPlPs" description="Toggle between playing and paused.">
+      <cocoa class="GlirScriptCommand"/>
+    </command>
+    <command name="stop" code="GlirStop" description="Stop playback.">
+      <cocoa class="GlirScriptCommand"/>
+    </command>
+    <command name="next track" code="GlirNext" description="Skip to the next song.">
+      <cocoa class="GlirScriptCommand"/>
+    </command>
+    <command name="previous track" code="GlirPrev" description="Go back to the previous song (or the start of this one).">
+      <cocoa class="GlirScriptCommand"/>
+    </command>
+    <command name="search tracks" code="GlirSrch" description="Find songs in the library by title, artist, album, genre or composer.">
+      <cocoa class="GlirScriptCommand"/>
+      <parameter name="for" code="Gstr" type="text" description="The words to look for."><cocoa key="SearchText"/></parameter>
+      <result description="The matching songs."><type type="specifier" list="yes"/></result>
+    </command>
+
+    <class name="application" code="capp" description="Glir.">
+      <cocoa class="NSApplication"/>
+      <property name="name" code="pnam" type="text" access="r" description="The name of the application."><cocoa key="scriptName"/></property>
+      <property name="version" code="vers" type="text" access="r" description="The version of the application."><cocoa key="scriptVersion"/></property>
+      <property name="player state" code="pPlS" type="player state" access="r" description="Is a song playing, paused, or stopped?"><cocoa key="scriptPlayerState"/></property>
+      <property name="player position" code="pPos" type="real" description="Seconds into the current song."><cocoa key="scriptPlayerPosition"/></property>
+      <property name="sound volume" code="pVol" type="integer" description="Output volume, 0 to 100."><cocoa key="scriptSoundVolume"/></property>
+      <property name="shuffling" code="pShf" type="boolean" description="Is shuffle on?"><cocoa key="scriptShuffling"/></property>
+      <property name="current track" code="pTrk" type="track" access="r" description="The song that is playing or paused."><cocoa key="scriptCurrentTrack"/></property>
+      <element type="track" access="r"><cocoa key="scriptTracks"/></element>
+      <element type="playlist" access="r"><cocoa key="scriptPlaylists"/></element>
+    </class>
+
+    <class name="track" code="cTrk" description="A song or audiobook file in the library.">
+      <cocoa class="GlirScriptTrack"/>
+      <property name="id" code="ID  " type="integer" access="r" description="The unique id of the song."><cocoa key="scriptID"/></property>
+      <property name="name" code="pnam" type="text" access="r" description="The title."><cocoa key="scriptName"/></property>
+      <property name="artist" code="pArt" type="text" access="r" description="The artist."><cocoa key="scriptArtist"/></property>
+      <property name="album" code="pAlb" type="text" access="r" description="The album."><cocoa key="scriptAlbum"/></property>
+      <property name="genre" code="pGen" type="text" access="r" description="The genre."><cocoa key="scriptGenre"/></property>
+      <property name="year" code="pYr " type="integer" access="r" description="The year."><cocoa key="scriptYear"/></property>
+      <property name="duration" code="pDur" type="real" access="r" description="Length in seconds."><cocoa key="scriptDuration"/></property>
+      <property name="rating" code="pRte" type="integer" description="Rating, 0 to 100 (20 per star)."><cocoa key="scriptRating"/></property>
+      <property name="played count" code="pPlC" type="integer" access="r" description="How many times it has been played."><cocoa key="scriptPlayCount"/></property>
+      <responds-to command="play"><cocoa method="handlePlayCommand:"/></responds-to>
+    </class>
+
+    <class name="playlist" code="cPly" description="A playlist.">
+      <cocoa class="GlirScriptPlaylist"/>
+      <property name="id" code="ID  " type="integer" access="r" description="The unique id of the playlist."><cocoa key="scriptID"/></property>
+      <property name="name" code="pnam" type="text" access="r" description="The name."><cocoa key="scriptName"/></property>
+      <element type="track" access="r"><cocoa key="scriptTracks"/></element>
+      <responds-to command="play"><cocoa method="handlePlayCommand:"/></responds-to>
+    </class>
+  </suite>
+</dictionary>

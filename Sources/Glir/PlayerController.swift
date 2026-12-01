@@ -65,6 +65,19 @@ final class PlayerController: NSObject {
     private var timer: Timer?
     private var tickCount = 0
     private let chunk = 16384
+    /// Output samples for the visualizer; the tap is only installed while something is using it.
+    let audioTap = AudioTap()
+    private var tapUsers = 0
+    func addTapUser() {
+        tapUsers += 1
+        guard tapUsers == 1 else { return }
+        let tap = audioTap
+        engine.mainMixerNode.installTap(onBus: 0, bufferSize: 1024, format: nil) { b, _ in tap.feed(b) }
+    }
+    func removeTapUser() {
+        tapUsers = max(0, tapUsers - 1)
+        if tapUsers == 0 { engine.mainMixerNode.removeTap(onBus: 0) }
+    }
     let probe: Probe? = ProcessInfo.processInfo.environment["GLIR_PROBE"] == "1" ? Probe() : nil
 
     var shuffle = false {

@@ -11,9 +11,13 @@ if ! swift build -c "$CONFIG" > /tmp/glir-swiftbuild.log 2>&1; then
 fi
 BIN="$(swift build -c "$CONFIG" --show-bin-path)/Glir"
 [ -x "$BIN" ] || { echo "BUILD FAILED"; exit 1; }
-APP="build/Glir.app"
+# GLIR_APP_OUT / GLIR_BUNDLE_ID let a throwaway test copy be built elsewhere without touching build/Glir.app
+APP="${GLIR_APP_OUT:-build/Glir.app}"
+BUNDLE_ID="${GLIR_BUNDLE_ID:-local.alex.glir}"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/Glir"
+# AppleScript dictionary (Glir.sdef; see README ▸ Scripting)
+cp Resources/Glir.sdef "$APP/Contents/Resources/Glir.sdef"
 # app icon
 iconutil -c icns branding/Glir.iconset -o "$APP/Contents/Resources/Glir.icns"
 # bundled helper tools (fpcalc from Chromaprint, see vendor/README.md)
@@ -27,7 +31,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <plist version="1.0"><dict>
   <key>CFBundleName</key><string>Glir</string>
   <key>CFBundleDisplayName</key><string>Glir</string>
-  <key>CFBundleIdentifier</key><string>local.alex.glir</string>
+  <key>CFBundleIdentifier</key><string>$BUNDLE_ID</string>
   <key>CFBundleExecutable</key><string>Glir</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleIconFile</key><string>Glir</string>
@@ -36,7 +40,9 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSPrincipalClass</key><string>NSApplication</string>
+  <key>NSAppleScriptEnabled</key><true/>
+  <key>OSAScriptingDefinition</key><string>Glir.sdef</string>
 </dict></plist>
 PLIST
 codesign --force --sign - "$APP" >/dev/null 2>&1 || true
-echo "BUILD OK: $(pwd)/$APP"
+case "$APP" in /*) echo "BUILD OK: $APP" ;; *) echo "BUILD OK: $(pwd)/$APP" ;; esac

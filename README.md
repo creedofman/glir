@@ -9,6 +9,10 @@
 <p align="center"><img src="docs/screenshots/library.png" alt="Glir library window" width="860"></p>
 
 ## Features
+- **MiniPlayer (⌥⌘M):** a compact brushed-metal strip with transport, volume, and an LCD with a scrubber. *Show Artwork* puts the cover beside the text; type in its search field to find and play songs; the list button shows Up Next; the pin keeps it above other windows (View menu too). It remembers where you put it, and the main window comes back when you leave it.
+- **Full screen and Now Playing:** the main window goes full screen (⌃⌘F). View ▸ Show Now Playing (⌥⌘F) is a full-screen artwork view with title, artist, album, scrubber and transport; Esc or a click leaves it.
+- **Visualizer (⌘T):** spectrum, waveform or both, fed from a tap on the engine output (only installed while the window is open). Keys 1/2/3 switch style, F goes full screen.
+- **macOS integration:** a Dock menu (now playing, Play/Pause, Next, Previous, rating, Show Up Next); optional song-change notifications with the cover and an optional menu-bar item (both off by default, in Settings ▸ Desktop); AppleScript support (see below).
 - **Library:** brushed-metal window with a green "now playing" display and a sortable, striped track list. Includes search, ratings, play counts, checkboxes, and playlists you can reorder by dragging.
 - **Views (⌥⌘3 / ⌥⌘4 / ⌥⌘5):** a song list, an iTunes-style *Album List* (each album is a section with its cover beside its songs), or a *Grid* of covers. All three follow search and the selected playlist; covers are cached as thumbnails in `~/Music/Glir/Artwork Cache`.
 - **Audiobooks:** a separate *Audiobooks* library. Add them with File ▸ Add Audiobooks…, by dropping files on *Audiobooks*, or with *Mark as Audiobook*. M4B/M4A files are kept as they are (chapters intact); `.m4b` files and anything tagged *Audiobook* / *Spoken Word* are detected automatically. Playback remembers your place, and Controls ▸ Audiobook Speed sets 0.75×–2×.
@@ -18,6 +22,7 @@
 - **Get Album Artwork:** fetches covers from the Cover Art Archive, using confident matches only.
 - **Identify by Sound (⇧⌘L):** fingerprints files with Chromaprint, identifies them on AcoustID, and groups them into albums. Works even when tags are missing.
 - **CD ripping:** identifies the disc by its MusicBrainz Disc ID, lets you choose an edition, shows editable names and the cover, then imports. A CD can be shown, offered for import, or imported automatically when inserted.
+- **Housekeeping:** File ▸ Show Duplicates (⌥ for exact matches) with keep-the-best removal; missing files are marked "!" and can be located (siblings in the same old folder are fixed too); an *Automatically Add to Glir* watch folder; Undo/Redo for edits, removals and playlists; playlist import/export (M3U, M3U8, PLS, text, iTunes XML); an iTunes-compatible `Glir Library.xml`; library backup/restore; hold Option at launch to choose another library.
 - **Device sync:**
   - Automatic or manual; the whole library, selected playlists/artists/albums/genres, or nothing.
   - Audiobooks separately: all, selected books, or none.
@@ -77,13 +82,31 @@ To support another player, add a `DeviceProfile` in `Sources/GlirCore/DeviceSync
 
 ### Development harness
 `GLIR_LIBRARY_ROOT=/tmp/x` runs against a throwaway library. In that mode real devices are ignored, except one named with `GLIR_DEMO_DEVICE`.
-Other hooks: `GLIR_IMPORT`, `GLIR_PLAY`, `GLIR_SNAPSHOT`, `GLIR_DEMO_DIR`, `GLIR_DEMO_CD` (use with `scripts/make-fake-cd.sh`), `GLIR_DEMO_LOOKUP`, `GLIR_DEMO_INFO`, `GLIR_DEMO_ALBUMS` (album views + audiobooks; use with `scripts/make-demo-audiobooks.sh`).
+Other hooks: `GLIR_IMPORT`, `GLIR_PLAY`, `GLIR_SNAPSHOT`, `GLIR_DEMO_DIR`, `GLIR_DEMO_CD` (use with `scripts/make-fake-cd.sh`), `GLIR_DEMO_LOOKUP`, `GLIR_DEMO_INFO`, `GLIR_DEMO_ALBUMS` (album views + audiobooks; use with `scripts/make-demo-audiobooks.sh`), `GLIR_DEMO_MINI` (MiniPlayer / Now Playing / visualizer snapshots), `GLIR_DEMO_SCRIPT=<file.applescript>` (runs a script against the instance itself, no Automation prompt). To test a throwaway copy without touching `build/Glir.app`: `GLIR_APP_OUT=/tmp/x/Glir.app GLIR_BUNDLE_ID=local.alex.glir.test scripts/build-app.sh release`.
+
+## AppleScript
+Glir ships a scripting dictionary (`Resources/Glir.sdef`, bundled by `scripts/build-app.sh`):
+```applescript
+tell application "Glir"
+    player state                       -- stopped / playing / paused
+    name of current track & " — " & artist of current track
+    set sound volume to 60             -- 0-100
+    set player position to 30
+    set rating of current track to 80  -- 0-100, 20 per star
+    play track "Blue Room"
+    play playlist "Road Trip"
+    set hits to search tracks for "ezra cole"   -- list of tracks
+    playpause / pause / stop / next track / previous track
+    count of tracks, name of every playlist
+end tell
+```
+The first time another app (Terminal, Script Editor) controls Glir, macOS asks for Automation permission.
+Not included: App Intents / Shortcuts actions (they need Xcode's App Intents metadata step, which a Swift Package build doesn't run) and a Notification Center widget (WidgetKit needs an app-extension bundle signed with a developer identity and an app group; ad-hoc builds can't load one). The optional menu-bar item stands in for the widget.
 
 ## Roadmap
 - Audiobooks: chapter list and chapter skipping inside M4B files
-- Gapless playback; smart playlists; M3U import/export
+- Gapless playback
 - Verified CD rips (AccurateRip)
-- Mini player
 
 ## License
 MIT. See [`LICENSE`](LICENSE). Third-party components, data and services are listed in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).

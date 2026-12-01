@@ -12,6 +12,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private var outputMenu: OutputMenuDelegate!
     private var xmlUpdater: LibraryXMLUpdater!
     private var autoAdd: AutoAddWatcher!
+    var mini: MiniPlayerController!
+    var nowPlaying: NowPlayingController!
+    var visualizer: VisualizerWindowController!
+    private var notifier: SongNotifier!
+    var statusItem: StatusItemController!
 
     /// Carries settings over from when the app was called Crate (bundle id local.alex.crate).
     private func migrateDefaults() {
@@ -56,6 +61,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         cds = CDManager(store: store)
         mainWindow = MainWindowController(store: store, player: player, devices: devices, cds: cds)
         scanner = LoudnessScanner(store: store)
+        mini = MiniPlayerController(store: store, player: player)
+        mini.mainWindow = mainWindow
+        mainWindow.onMiniPlayer = { [weak self] in self?.mini.show() }
+        nowPlaying = NowPlayingController(store: store, player: player)
+        visualizer = VisualizerWindowController(player: player)
+        notifier = SongNotifier(store: store, player: player)
+        statusItem = StatusItemController(player: player)
+        statusItem.onShowMain = { [weak self] in self?.showMainWindow(nil) }
+        statusItem.onMini = { [weak self] in NSApp.activate(ignoringOtherApps: true); self?.mini.show() }
         outputMenu = OutputMenuDelegate(player: player)
         buildMenu()
         mainWindow.showWindow(nil)
@@ -81,13 +95,67 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if !flag { mainWindow.showWindow(nil) }
+        if !flag { if mini.isShown { mini.window?.makeKeyAndOrderFront(nil) } else { mainWindow.showWindow(nil) } }
         return true
     }
 
     func application(_ application: NSApplication, open urls: [URL]) { store?.importURLs(urls) }
 
-    @objc func showMainWindow(_ sender: Any?) { mainWindow.showWindow(nil) }
+    @objc func showMainWindow(_ sender: Any?) {
+        if mini.isShown { mini.hide() } else { mainWindow.showWindow(nil) }
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    // MARK: MiniPlayer, Now Playing, Visualizer
+
+    @objc func toggleMiniPlayer(_ sender: Any?) { mini.toggle() }
+    @objc func toggleMiniArtwork(_ sender: Any?) { mini.toggleArtwork() }
+    @objc func toggleMiniOnTop(_ sender: Any?) { mini.toggleOnTop() }
+    @objc func showNowPlaying(_ sender: Any?) { nowPlaying.toggle() }
+    @objc func showVisualizer(_ sender: Any?) { visualizer.toggle() }
+
+    // MARK: Dock menu
+
+    func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
+        let m = NSMenu()
+        func add(_ t: String, _ a: Selector, to menu: NSMenu = m) -> NSMenuItem {
+            let i = NSMenuItem(title: t, action: a, keyEquivalent: ""); i.target = self; menu.addItem(i); return i
+        }
+        guard store != nil, player != nil else { return m }
+        let t = player.currentTrack
+        let head = NSMenuItem(title: t.map { $0.artist.isEmpty ? $0.title : "\($0.title) — \($0.artist)" } ?? "Not Playing", action: nil, keyEquivalent: "")
+        head.isEnabled = false
+        m.addItem(head)
+        m.addItem(.separator())
+        _ = add(player.isPlaying ? "Pause" : "Play", #selector(dockPlayPause))
+        _ = add("Next", #selector(dockNext))
+        _ = add("Previous", #selector(dockPrevious))
+        if let t {
+            let rating = NSMenuItem(title: "Rating", action: nil, keyEquivalent: "")
+            let rm = NSMenu(title: "Rating")
+            for stars in (0...5).reversed() {
+                let title = stars == 0 ? "None" : String(repeating: "★", count: stars) + String(repeating: "☆", count: 5 - stars)
+                let i = add(title, #selector(dockSetRating(_:)), to: rm)
+                i.tag = stars * 20
+                i.state = t.rating / 20 == stars ? .on : .off
+            }
+            rating.submenu = rm
+            m.addItem(.separator())
+            m.addItem(rating)
+        }
+        m.addItem(.separator())
+        _ = add("Show Up Next", #selector(dockShowUpNext))
+        return m
+    }
+    @objc private func dockPlayPause() { player.togglePlayPause() }
+    @objc private func dockNext() { player.next() }
+    @objc private func dockPrevious() { player.previous() }
+    @objc private func dockShowUpNext() { NSApp.activate(ignoringOtherApps: true); mainWindow.showUpNext(nil) }
+    @objc private func dockSetRating(_ item: NSMenuItem) {
+        guard let t = player.currentTrack else { return }
+        var e = TrackEdit(); e.rating = item.tag
+        store.applyEdit(e, to: [t])
+    }
 
     /// Development hooks driven by environment variables:
     ///   GLIR_IMPORT=<path>          import a file/folder at launch
@@ -106,6 +174,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                 MainActor.assumeIsolated { self?.player.togglePlayPause() }
             }
         }
+        if let sp = env["GLIR_DEMO_SCRIPT"] { scriptTour(sp) }
         if let dir = env["GLIR_DEMO_DIR"] { runDemo(snapshotsTo: dir) }
         if let out = env["GLIR_SNAPSHOT"] {
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
@@ -125,6 +194,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         if env("GLIR_DEMO_LOOKUP") == "1" { lookupTour(base); return }
         if env("GLIR_DEMO_CD") != nil { cdTour(base); return }
         if env("GLIR_DEMO_ALBUMS") != nil { albumsTour(base); return }
+        if env("GLIR_DEMO_MINI") != nil { miniTour(base); return }
         if env("GLIR_DEMO_SMART") != nil { smartTour(base); return }
         if env("GLIR_DEMO_PLAYBACK") != nil { playbackTour(base); return }
         if env("GLIR_DEMO_SOUND") != nil { soundTour(base); return }
@@ -839,6 +909,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             let u = activeUndo
             item.title = u.redoMenuItemTitle
             return u.canRedo
+        case #selector(toggleMiniPlayer(_:)):
+            item.title = mini.isShown ? "Switch to Full Window" : "Switch to MiniPlayer"
+            return true
+        case #selector(toggleMiniArtwork(_:)):
+            item.state = Prefs.miniShowsArtwork ? .on : .off
+            return true
+        case #selector(toggleMiniOnTop(_:)):
+            item.state = Prefs.miniOnTop ? .on : .off
+            return true
+        case #selector(showNowPlaying(_:)):
+            item.title = nowPlaying.isShown ? "Hide Now Playing" : "Show Now Playing"
+            return true
+        case #selector(showVisualizer(_:)):
+            item.title = visualizer.isShown ? "Hide Visualizer" : "Show Visualizer"
+            return true
         default: return true
         }
     }
@@ -937,6 +1022,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             item("View Options…", #selector(MainWindowController.showViewOptions(_:)), "j", target: w),
             .separator(),
             item("Show Equalizer", #selector(MainWindowController.showEqualizer(_:)), "e", [.command, .option], target: w),
+            .separator(),
+            item("Switch to MiniPlayer", #selector(toggleMiniPlayer(_:)), "m", [.command, .option], target: self),
+            item("Show Artwork in MiniPlayer", #selector(toggleMiniArtwork(_:)), target: self),
+            item("Keep MiniPlayer on Top", #selector(toggleMiniOnTop(_:)), target: self),
+            .separator(),
+            item("Show Now Playing", #selector(showNowPlaying(_:)), "f", [.command, .option], target: self),
+            item("Show Visualizer", #selector(showVisualizer(_:)), "t", target: self),
+            .separator(),
+            item("Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control]),
         ])
         let output = NSMenuItem(title: "Output Device", action: nil, keyEquivalent: "")
         output.submenu = NSMenu(title: "Output Device")
@@ -975,6 +1069,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             item("Zoom", #selector(NSWindow.performZoom(_:))),
             .separator(),
             item("Glir", #selector(showMainWindow(_:)), "1", target: self),
+            item("MiniPlayer", #selector(toggleMiniPlayer(_:)), target: self),
         ])
         NSApp.windowsMenu = window.submenu
         NSApp.mainMenu = main

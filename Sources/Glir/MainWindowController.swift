@@ -33,6 +33,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSSplitV
     private let volume = NSSlider(value: 0.8, minValue: 0, maxValue: 1, target: nil, action: nil)
     private let split = NSSplitView()
     private var importStatus: String?
+    var onMiniPlayer: (() -> Void)?
     let duplicatesView: DuplicatesViewController
     /// The source that was selected when the duplicates list opened (nil when it isn't showing).
     private var duplicatesSource: Source?
@@ -61,6 +62,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSSplitV
         window.titleVisibility = .hidden
         window.isMovableByWindowBackground = true
         window.minSize = NSSize(width: 820, height: 420)
+        window.collectionBehavior = [.fullScreenPrimary]
         window.appearance = NSAppearance(named: .aqua)
         super.init(window: window)
         window.delegate = self
@@ -152,9 +154,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSSplitV
         repeatButton.toolTipText = "Repeat"
         repeatButton.action = { [weak self] in self?.cycleRepeat(nil) }
         statusLabel.alignment = .center
+        let miniButton = AquaButton(glyph: .symbol("rectangle.compress.vertical"), shape: .roundedRect, size: NSSize(width: 30, height: 22))
+        miniButton.toolTipText = "Switch to MiniPlayer (⌥⌘M)"
+        miniButton.action = { [weak self] in self?.onMiniPlayer?() }
 
         for v in [prev, playButton, next, volLow, volume, volHigh, lcd, searchField, searchLabel, viewSwitch, viewLabel, frame,
-                  plus, shuffleButton, repeatButton, statusLabel] as [NSView] { root.addSubview(v) }
+                  plus, shuffleButton, repeatButton, miniButton, statusLabel] as [NSView] { root.addSubview(v) }
 
         if ProcessInfo.processInfo.environment["GLIR_AIRPLAY_PICKER"] == "1" {   // prototype: system route picker
             let picker = AVRoutePickerView()
@@ -218,6 +223,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSSplitV
             shuffleButton.centerYAnchor.constraint(equalTo: plus.centerYAnchor),
             repeatButton.leadingAnchor.constraint(equalTo: shuffleButton.trailingAnchor, constant: 6),
             repeatButton.centerYAnchor.constraint(equalTo: plus.centerYAnchor),
+            miniButton.leadingAnchor.constraint(equalTo: repeatButton.trailingAnchor, constant: 6),
+            miniButton.centerYAnchor.constraint(equalTo: plus.centerYAnchor),
             statusLabel.centerXAnchor.constraint(equalTo: root.centerXAnchor),
             statusLabel.centerYAnchor.constraint(equalTo: plus.centerYAnchor),
         ])
@@ -789,6 +796,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSSplitV
 
     // MARK: Split view
 
+    /// Resizing (including full screen) only changes the song list; the sidebar keeps its width.
+    func splitView(_ splitView: NSSplitView, resizeSubviewsWithOldSize oldSize: NSSize) {
+        let side = min(360, max(140, sourceList.view.frame.width))
+        let h = splitView.bounds.height, div = splitView.dividerThickness
+        sourceList.view.frame = NSRect(x: 0, y: 0, width: side, height: h)
+        contentHost.frame = NSRect(x: side + div, y: 0, width: max(0, splitView.bounds.width - side - div), height: h)
+    }
     func splitView(_ splitView: NSSplitView, constrainMinCoordinate p: CGFloat, ofSubviewAt i: Int) -> CGFloat { 140 }
     func splitView(_ splitView: NSSplitView, constrainMaxCoordinate p: CGFloat, ofSubviewAt i: Int) -> CGFloat { 360 }
 }

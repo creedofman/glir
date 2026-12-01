@@ -3,6 +3,7 @@ import GlirCore
 
 extension Notification.Name {
     static let cdsChanged = Notification.Name("GlirCDsChanged")     // a disc appeared/disappeared
+    static let extrasSettingsChanged = Notification.Name("GlirExtrasSettingsChanged")   // notifications / menu-bar item toggled
     static let cdUpdated = Notification.Name("GlirCDUpdated")       // lookup/rip state of a disc changed
 }
 
@@ -40,6 +41,30 @@ enum Prefs {
     static var writeLibraryXML: Bool {
         get { UserDefaults.standard.object(forKey: "writeLibraryXML") as? Bool ?? true }
         set { UserDefaults.standard.set(newValue, forKey: "writeLibraryXML") }
+    }
+    /// MiniPlayer: show the cover beside the text / float above other windows.
+    static var miniShowsArtwork: Bool {
+        get { UserDefaults.standard.bool(forKey: "miniShowsArtwork") }
+        set { UserDefaults.standard.set(newValue, forKey: "miniShowsArtwork") }
+    }
+    static var miniOnTop: Bool {
+        get { UserDefaults.standard.bool(forKey: "miniOnTop") }
+        set { UserDefaults.standard.set(newValue, forKey: "miniOnTop") }
+    }
+    /// A banner (with the cover) when the song changes. Off by default.
+    static var songNotifications: Bool {
+        get { UserDefaults.standard.bool(forKey: "songNotifications") }
+        set { UserDefaults.standard.set(newValue, forKey: "songNotifications") }
+    }
+    /// A menu-bar item with the current song and transport controls. Off by default.
+    static var menuBarItem: Bool {
+        get { UserDefaults.standard.bool(forKey: "menuBarItem") }
+        set { UserDefaults.standard.set(newValue, forKey: "menuBarItem") }
+    }
+    /// 0 = spectrum, 1 = waveform, 2 = both
+    static var visualizerStyle: Int {
+        get { min(2, max(0, UserDefaults.standard.integer(forKey: "visualizerStyle"))) }
+        set { UserDefaults.standard.set(newValue, forKey: "visualizerStyle") }
     }
     static var acoustIDKey: String {
         get { UserDefaults.standard.string(forKey: "acoustIDKey") ?? "" }

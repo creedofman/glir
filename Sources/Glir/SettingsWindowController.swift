@@ -12,10 +12,13 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
     private let soundCheck = NSButton(checkboxWithTitle: "Sound Check", target: nil, action: nil)
     private let autoAdd = NSButton(checkboxWithTitle: "Automatically add songs from the “Automatically Add to Glir” folder", target: nil, action: nil)
     private let writeXML = NSButton(checkboxWithTitle: "Keep an iTunes-compatible library file up to date", target: nil, action: nil)
+    private let songNotes = NSButton(checkboxWithTitle: "Show a notification with the cover when the song changes", target: nil, action: nil)
+    private let menuBar = NSButton(checkboxWithTitle: "Show Glir in the menu bar", target: nil, action: nil)
+    private let notifyStatus = NSTextField(wrappingLabelWithString: "")
     private let toolStatus = NSTextField(wrappingLabelWithString: "")
 
     init() {
-        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 600),
+        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 700),
                          styleMask: [.titled, .closable], backing: .buffered, defer: false)
         w.title = "Glir Settings"
         w.appearance = NSAppearance(named: .aqua)
@@ -51,6 +54,10 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         soundCheck.action = #selector(save)
         eject.target = self
         eject.action = #selector(save)
+        songNotes.target = self; songNotes.action = #selector(notesToggled)
+        menuBar.target = self; menuBar.action = #selector(menuBarToggled)
+        notifyStatus.font = .systemFont(ofSize: 11)
+        notifyStatus.textColor = .systemOrange
         autoAdd.target = self; autoAdd.action = #selector(save)
         writeXML.target = self; writeXML.action = #selector(save)
         keyField.placeholderString = "Paste your AcoustID application key"
@@ -76,6 +83,11 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
             [NSGridCell.emptyContentView, note("Not used between songs of the same album that play gapless, or for audiobooks.")],
             [NSGridCell.emptyContentView, soundCheck],
             [NSGridCell.emptyContentView, note("Plays songs at a similar volume. Glir measures each song's loudness when it is added, and in the background for songs added earlier.")],
+            [heading("Desktop"), NSGridCell.emptyContentView],
+            [NSGridCell.emptyContentView, songNotes],
+            [NSGridCell.emptyContentView, notifyStatus],
+            [NSGridCell.emptyContentView, menuBar],
+            [NSGridCell.emptyContentView, note("The menu-bar item shows the current song and has Play/Pause, Next and Previous.")],
             [heading("Library"), NSGridCell.emptyContentView],
             [NSGridCell.emptyContentView, autoAdd],
             [NSGridCell.emptyContentView, note("Songs dropped in \(LibraryPaths.autoAddFolder.path) are added and removed from the folder. Anything that can't be added is moved to its “Not Added” folder.")],
@@ -84,8 +96,8 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         ])
         grid.rowSpacing = 8
         grid.column(at: 0).xPlacement = .trailing
-        for r in [0, 3, 6, 10, 15] { grid.row(at: r).topPadding = r == 0 ? 0 : 10; grid.cell(atColumnIndex: 0, rowIndex: r).xPlacement = .leading }
-        for r in [2, 8, 12, 14, 17, 19] { grid.cell(atColumnIndex: 1, rowIndex: r).contentView?.widthAnchor.constraint(equalToConstant: 360).isActive = true }
+        for r in [0, 3, 6, 10, 15, 20] { grid.row(at: r).topPadding = r == 0 ? 0 : 10; grid.cell(atColumnIndex: 0, rowIndex: r).xPlacement = .leading }
+        for r in [2, 8, 12, 14, 17, 19, 22, 24] { grid.cell(atColumnIndex: 1, rowIndex: r).contentView?.widthAnchor.constraint(equalToConstant: 360).isActive = true }
         grid.translatesAutoresizingMaskIntoConstraints = false
         let root = NSView()
         root.addSubview(grid)
@@ -108,6 +120,9 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         soundCheck.state = Prefs.soundCheck ? .on : .off
         autoAdd.state = Prefs.autoAddEnabled ? .on : .off
         writeXML.state = Prefs.writeLibraryXML ? .on : .off
+        songNotes.state = Prefs.songNotifications ? .on : .off
+        menuBar.state = Prefs.menuBarItem ? .on : .off
+        notifyStatus.stringValue = ""
         let fp = Fingerprinter.fpcalc
         toolStatus.stringValue = fp == nil ? "⚠️ fpcalc (Chromaprint) not found — identifying by sound is unavailable."
                                            : "✓ fpcalc found (\(fp!.path.contains(".app/") ? "bundled with Glir" : fp!.path))."
@@ -135,6 +150,25 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
             Prefs.soundCheck = soundCheck.state == .on
             NotificationCenter.default.post(name: .soundSettingsChanged, object: nil)
         }
+    }
+
+    @objc private func notesToggled() {
+        guard songNotes.state == .on else {
+            Prefs.songNotifications = false
+            notifyStatus.stringValue = ""
+            return
+        }
+        Prefs.songNotifications = true
+        SongNotifier.requestAccess { [weak self] granted, why in
+            guard let self else { return }
+            if !granted { Prefs.songNotifications = false; self.songNotes.state = .off }
+            self.notifyStatus.stringValue = why ?? ""
+        }
+    }
+
+    @objc private func menuBarToggled() {
+        Prefs.menuBarItem = menuBar.state == .on
+        NotificationCenter.default.post(name: .extrasSettingsChanged, object: nil)
     }
 
     func controlTextDidChange(_ obj: Notification) { save() }
