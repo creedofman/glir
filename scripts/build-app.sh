@@ -42,6 +42,9 @@ for tool in ffmpeg ffprobe fpcalc; do
   else echo "note: vendor/$tool missing - run scripts/fetch-ffmpeg.sh / fetch-fpcalc.sh (the app falls back to Homebrew copies)"; fi
 done
 cp THIRD_PARTY_NOTICES.md LICENSE "$APP/Contents/Resources/"
+# licence texts + About-panel credits (the standard About panel shows Credits.html automatically)
+rm -rf "$APP/Contents/Resources/licenses"; cp -R licenses "$APP/Contents/Resources/licenses"
+cp Resources/Credits.html "$APP/Contents/Resources/Credits.html"
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -62,7 +65,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>NSLocalNetworkUsageDescription</key><string>Glir shares your library with other Macs on your local network and plays libraries they share.</string>
   <key>NSBonjourServices</key><array><string>_glir._tcp</string></array>
   <key>NSAppleEventsUsageDescription</key><string>Glir uses scripting only when you run an AppleScript that controls it or another app.</string>
-  <key>NSHumanReadableCopyright</key><string>MIT licensed. Includes third-party software; see THIRD_PARTY_NOTICES.md.</string>
+  <key>NSHumanReadableCopyright</key><string>Copyright (c) 2026 Alex (creedofman). MIT licensed. Includes third-party software; see Credits and THIRD_PARTY_NOTICES.md.</string>
   <key>CFBundleGetInfoString</key><string>Glir $GLIR_VERSION_FULL</string>
   <key>NSAppTransportSecurity</key><dict>
     <key>NSAllowsLocalNetworking</key><true/>

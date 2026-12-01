@@ -81,6 +81,10 @@ jobs:
         run: |
           if [ "$HAVE_SIGNING" = true ]; then export GLIR_SIGN_IDENTITY="$SIGN_IDENTITY"; fi
           scripts/make-dmg.sh
+      - name: Third-party source bundle (GPL/LGPL corresponding source)
+        env:
+          GLIR_VERSION: ${{ steps.ver.outputs.version }}
+        run: scripts/fetch-third-party-sources.sh "$GLIR_VERSION"
       - name: Notarize and staple
         if: env.HAVE_SIGNING == 'true' && env.HAVE_NOTARY == 'true'
         env:
@@ -114,6 +118,7 @@ jobs:
           path: |
             dist/*.dmg
             dist/*.sha256
+            dist/glir-third-party-sources-*.tar.gz
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         env:
@@ -122,9 +127,9 @@ jobs:
           PRERELEASE: ${{ steps.label.outputs.prerelease }}
           GLIR_VERSION: ${{ steps.ver.outputs.version }}
         run: |
-          FLAGS=(--title "Glir $GLIR_VERSION" --notes "Build status: $STATUS. Includes third-party software; see THIRD_PARTY_NOTICES.md inside the DMG.")
+          FLAGS=(--title "Glir $GLIR_VERSION" --notes "Build status: $STATUS. Includes third-party software; see THIRD_PARTY_NOTICES.md inside the DMG. Corresponding source for the bundled GPL/LGPL tools: glir-third-party-sources-$GLIR_VERSION.tar.gz (see the written offer in THIRD_PARTY_NOTICES.md).")
           [ "$PRERELEASE" = true ] && FLAGS+=(--prerelease)
-          gh release create "$GITHUB_REF_NAME" "${FLAGS[@]}" dist/*.dmg dist/*.sha256
+          gh release create "$GITHUB_REF_NAME" "${FLAGS[@]}" dist/*.dmg dist/*.sha256 dist/glir-third-party-sources-*.tar.gz
       - name: Clean up keychain and keys
         if: always()
         run: |

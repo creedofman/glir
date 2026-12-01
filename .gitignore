@@ -11,3 +11,15 @@ secrets.*
 dist/
 vendor/ffmpeg
 vendor/ffprobe
+# signing material and credentials (never commit)
+*.p12
+*.p8
+*.pem
+*.cer
+*.mobileprovision
+*.keychain-db
+# macOS / archive junk
+._*
+Thumbs.db
+*.dmg
+*.tgz

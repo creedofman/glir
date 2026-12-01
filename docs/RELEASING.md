@@ -35,14 +35,14 @@ The workflow generates the temporary keychain password itself on every run.
    rm -P AuthKey_XXXX.p8
    ```
    Key ID and issuer are not secret, but stay out of the repo.
-4. The repository is private, so Actions minutes on macOS runners are billed at the macOS multiplier; a release build takes roughly 15-25 minutes.
+4. A release build takes roughly 15-25 minutes on a macOS runner (minutes are billed at the macOS multiplier for private repositories; public repositories are free).
 
 ## Cutting a release
 ```bash
 swift test
 git tag v0.1.0 && git push --tags
 ```
-Watch the Actions tab. The DMG appears under Releases as `Glir-0.1.0.dmg` with `Glir-0.1.0.dmg.sha256`. The version comes from the tag; the build number is the workflow run number. You can also run the workflow manually (workflow_dispatch) to get a test DMG as a workflow artifact without publishing.
+Watch the Actions tab. The DMG appears under Releases as `Glir-0.1.0.dmg` with `Glir-0.1.0.dmg.sha256`. The same release also gets `glir-third-party-sources-0.1.0.tar.gz` (+ `.sha256`): the corresponding source for the bundled GPL/LGPL tools, built by `scripts/fetch-third-party-sources.sh` from the pinned checksums in `vendor/sources.sha256`. Do not publish a release without it. The version comes from the tag; the build number is the workflow run number. You can also run the workflow manually (workflow_dispatch) to get a test DMG as a workflow artifact without publishing.
 
 To build the same thing locally with your own identity:
 ```bash
@@ -55,7 +55,7 @@ spctl -a -vv -t install dist/Glir-0.1.0.dmg      # should say: accepted, source=
 Ad-hoc builds (no identity) correctly fail `spctl`.
 
 ## Updating bundled ffmpeg
-Edit the URLs in `scripts/fetch-ffmpeg.sh`, run `GLIR_FFMPEG_PRINT_HASHES=1 scripts/fetch-ffmpeg.sh`, review, update `vendor/ffmpeg.sha256`, and update the version in `THIRD_PARTY_NOTICES.md`.
+Edit the URLs in `scripts/fetch-ffmpeg.sh`, run `GLIR_FFMPEG_PRINT_HASHES=1 scripts/fetch-ffmpeg.sh`, review, update `vendor/ffmpeg.sha256`, and update the version in `THIRD_PARTY_NOTICES.md`. Also update the FFmpeg tarball name and checksum in `scripts/fetch-third-party-sources.sh` and `vendor/sources.sha256` (and the same for LAME/Chromaprint if you bump them), check the new builds' `ffmpeg -version` configuration is still GPL v3 without `--enable-nonfree`, and re-read the written offer in `THIRD_PARTY_NOTICES.md`.
 
 ## For testers
 Download the DMG from Releases, open it, drag Glir to Applications, launch it. On first launch, a library from the earlier name is migrated: `~/Music/Crate` moves to `~/Music/Glir`, settings carry over, and a device's `.crate` folder is renamed to `.glir` at the next sync. Glir may ask for access to your Music folder, removable volumes, and the local network (for library sharing). An UNSIGNED test build needs right-click > Open the first time (or System Settings > Privacy & Security > Open Anyway).

@@ -1,11 +1,14 @@
 #!/bin/bash
 # Generates a demo music folder (silent MP3s, invented artists) for screenshots and testing.
 # Usage: scripts/make-demo-library.sh <out-dir>
+# GLIR_DEMO_TONES=1 synthesises audible tones (for visualizer / equalizer screenshots) instead of silence.
+# Everything here is generated: invented artists, synthetic audio, and test-pattern cover art (no real recordings or artwork).
 set -e
 OUT="${1:?out dir}"; mkdir -p "$OUT"
 FF="ffmpeg -nostdin -hide_banner -loglevel error -y"
 TMP=$(mktemp -d)
 n=0
+if [ "${GLIR_DEMO_TONES:-}" = 1 ]; then TONES=1; else TONES=0; fi
 album() { # artist album year genre pattern title...
   local artist="$1" album="$2" year="$3" genre="$4" pat="$5"; shift 5
   local dir="$OUT/$artist/$album"; mkdir -p "$dir"
@@ -13,7 +16,9 @@ album() { # artist album year genre pattern title...
   local total=$# i=0
   for title in "$@"; do i=$((i+1)); n=$((n+1))
     local dur=$(( 150 + (n * 37) % 170 ))
-    $FF -f lavfi -i "anullsrc=r=44100:cl=mono" -i "$TMP/art.jpg" -map 0:a -map 1:v -t $dur -c:v copy \
+    local src="anullsrc=r=44100:cl=mono"
+    if [ "$TONES" = 1 ]; then local f=$((196 + (n * 29) % 200)); src="aevalsrc=0.25*sin(2*PI*$f*t)*(0.6+0.4*sin(2*PI*1.5*t))+0.15*sin(2*PI*$((f*3/2))*t)+0.1*sin(2*PI*$((f*2))*t):s=44100:d=$dur"; fi
+    $FF -f lavfi -i "$src" -i "$TMP/art.jpg" -map 0:a -map 1:v -t $dur -c:v copy \
       -disposition:v attached_pic -c:a libmp3lame -q:a 9 -id3v2_version 3 \
       -metadata title="$title" -metadata artist="$artist" -metadata album_artist="$artist" \
       -metadata album="$album" -metadata date="$year" -metadata genre="$genre" -metadata track="$i/$total" \

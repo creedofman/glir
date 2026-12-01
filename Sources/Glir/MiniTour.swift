@@ -70,6 +70,8 @@ extension AppDelegate {
                     NotificationCenter.default.post(name: .extrasSettingsChanged, object: nil)
                     log("STATUS after off visible=\(self.statusItem.isVisible)")
                 }
+                step(0.3) { Prefs.eqGains = Equalizer.preset(named: "Rock")?.gains ?? Prefs.eqGains; Prefs.eqEnabled = true; NotificationCenter.default.post(name: .soundSettingsChanged, object: nil); w.showEqualizer(nil) }
+                step(0.8) { shot(NSApp.windows.first { $0.title == "Equalizer" }, "equalizer.png"); w.showEqualizer(nil) }
                 step(0.3) { self.mainWindow.showSettings(nil); }
                 step(0.6) { shot(NSApp.windows.first { $0.title == "Glir Settings" }, "settings.png") }
                 step(0.2) { log("demo done (app left running for scripting checks)") }

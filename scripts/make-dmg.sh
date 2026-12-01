@@ -14,6 +14,7 @@ STAGE=$(mktemp -d); trap 'rm -rf "$STAGE"' EXIT
 ditto "$APP" "$STAGE/Glir.app"
 ln -s /Applications "$STAGE/Applications"
 cp THIRD_PARTY_NOTICES.md LICENSE "$STAGE/"
+cp -R licenses "$STAGE/licenses"
 # optional volume icon: branding/Glir.iconset -> .VolumeIcon.icns
 if iconutil -c icns branding/Glir.iconset -o "$STAGE/.VolumeIcon.icns" 2>/dev/null; then
   SetFile -a C "$STAGE" 2>/dev/null || true

@@ -1,0 +1,29 @@
+name: Bug report
+description: Something in Glir does not work as expected
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please do not paste API keys, passwords or private file paths. For security problems use the private advisory form instead (see SECURITY.md).
+  - type: input
+    id: version
+    attributes: {label: Glir version, description: "Glir > About Glir, or the DMG name", placeholder: "0.1.0"}
+    validations: {required: true}
+  - type: input
+    id: macos
+    attributes: {label: macOS version and Mac type, placeholder: "macOS 15.2, Apple silicon"}
+    validations: {required: true}
+  - type: textarea
+    id: what
+    attributes: {label: What happened, description: What you did, what you expected, what you saw}
+    validations: {required: true}
+  - type: textarea
+    id: steps
+    attributes: {label: Steps to reproduce}
+  - type: input
+    id: device
+    attributes: {label: Device (if sync related), placeholder: "Innioasis Y2, FAT32, firmware ..."}
+  - type: textarea
+    id: extra
+    attributes: {label: Screenshots or logs, description: "Remove personal information first"}

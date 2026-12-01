@@ -11,6 +11,9 @@
 ## The icon
 A silver click-wheel music player under an evening sky. The classic blue music note has an elven leaf for its flag, an eight-pointed evening star shines above, and two cliffs with a thin waterfall frame a hidden valley. It nods to the iTunes 4–7 era and to Tolkien without using any Tolkien artwork, logos or real device branding.
 
+## Provenance
+All files in this folder were created for this project and are MIT-licensed with the rest of Glir. The icon is drawn by `make_icon.py` (code-generated SVG, no stock or third-party artwork, no Apple or Innioasis artwork, no Tolkien artwork). The wordmark and social preview are text/shape compositions set in Cardo and Fira Sans Light (both SIL Open Font License 1.1); only the rendered images are distributed, not the font files.
+
 ## Palette
 | Role | Hex |
 |---|---|

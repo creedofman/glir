@@ -1,78 +1,91 @@
-<p align="center"><img src="branding/social-preview.png" alt="Glir — a classic MP3 library for the Mac" width="720"></p>
+<p align="center"><img src="branding/social-preview.png" alt="Glir: a classic MP3 library for the Mac" width="720"></p>
 
 # Glir
 
-**A classic MP3 library for the Mac, in the spirit of iTunes before streaming.** Rip your CDs, fix your tags, keep your files organized, and sync to a real MP3 player. The first supported player is the **Innioasis Y2**.
+**A classic MP3 library for the Mac, in the spirit of iTunes before streaming.** Rip your CDs, fix your tags, keep your files organized, listen to audiobooks and podcasts, and sync to a real MP3 player. The first supported player is the **Innioasis Y2**.
 
-*glîr* is Sindarin for "a song, a poem".
+*glîr* is Sindarin for "a song, a poem". Glir is MIT licensed, runs on Apple silicon and Intel Macs, has no account, no ads and no telemetry.
 
-<p align="center"><img src="docs/screenshots/library.png" alt="Glir library window" width="860"></p>
+<p align="center"><img src="docs/images/library-list.png" alt="Glir library window with the song list" width="860"></p>
 
-## Features
-- **MiniPlayer (⌥⌘M):** a compact brushed-metal strip with transport, volume, and an LCD with a scrubber. *Show Artwork* puts the cover beside the text; type in its search field to find and play songs; the list button shows Up Next; the pin keeps it above other windows (View menu too). It remembers where you put it, and the main window comes back when you leave it.
-- **Full screen and Now Playing:** the main window goes full screen (⌃⌘F). View ▸ Show Now Playing (⌥⌘F) is a full-screen artwork view with title, artist, album, scrubber and transport; Esc or a click leaves it.
-- **Visualizer (⌘T):** spectrum, waveform or both, fed from a tap on the engine output (only installed while the window is open). Keys 1/2/3 switch style, F goes full screen.
-- **macOS integration:** a Dock menu (now playing, Play/Pause, Next, Previous, rating, Show Up Next); optional song-change notifications with the cover and an optional menu-bar item (both off by default, in Settings ▸ Desktop); AppleScript support (see below).
-- **Sharing (Settings ▸ Sharing, off by default):** share the library (or selected playlists) on your local network, advertised with Bonjour (`_glir._tcp`) and served over HTTP with byte-range streaming of the original files, optional password, local-network peers only. Other Glirs list it under SHARED (File ▸ Connect to Shared Library… takes an address), browse it with the normal views, stream by playing (a temporary copy is downloaded) and *Copy to Library* (menu or drag). Optional *web remote* (also off): a phone page with transport, volume, search, Up Next and cover, protected by the password/PIN, with URL and QR code in Settings. macOS asks once whether Glir may accept incoming connections. DAAP/iTunes-client compatibility is not implemented.
-- **Internet radio:** RADIO in the sidebar: favorites, and the radio-browser.info directory (name/tag/country search, top clicked), custom streams (direct, PLS, M3U), ICY song titles in the display. `scripts/fake-icecast.py` is a localhost test station.
-- **Genius (local, no account):** right-click a song ▸ *Start Genius* (⌥⌘G) builds a "Genius" playlist of 25/50/75/100 library songs most similar to it (shared genre, artist, album artist, era, Grouping/Comment tags, co-play from your play history, ratings, and optional cached ListenBrainz similar-artist hints), seed first, with Refresh and Save as Playlist. GENIUS in the sidebar also lists automatic *Genius Mixes* by genre and decade ("Rock 90s Mix"), each playable or shuffled, with Regenerate. View ▸ Show Genius Sidebar (⌃⌘G) shows a Related panel for the playing song (click plays, drag to a playlist). Online hints (MusicBrainz id lookup, 1 request/second, cached 60 days) can be switched off under Controls ▸ Genius Uses Online Hints and are skipped silently when offline.
-- **Library:** brushed-metal window with a green "now playing" display and a sortable, striped track list. Includes search, ratings, play counts, checkboxes, and playlists you can reorder by dragging.
-- **Views (⌥⌘3 / ⌥⌘4 / ⌥⌘5):** a song list, an iTunes-style *Album List* (each album is a section with its cover beside its songs), or a *Grid* of covers. All three follow search and the selected playlist; covers are cached as thumbnails in `~/Music/Glir/Artwork Cache`.
-- **M4B chapters:** the chapter list (Nero `chpl` atom, or QuickTime chapter tracks via ffprobe) is read when an M4B/M4A plays. Next/Previous (buttons, MiniPlayer, Now Playing, media keys) skip chapters instead of files; Controls ▸ Next/Previous Chapter (⌥⌘→/←) and Chapters… (⌥⌘C) open a clickable list; the LCD shows the chapter title. The position is remembered by the audiobook bookmark.
-- **Audiobooks:** a separate *Audiobooks* library. Add them with File ▸ Add Audiobooks…, by dropping files on *Audiobooks*, or with *Mark as Audiobook*. M4B/M4A files are kept as they are (chapters intact); `.m4b` files, anything under a folder named `Audiobooks`, and anything tagged *Audiobook* / *Spoken Word* are detected automatically. Series and DRM handling, and how books are put on a player, are described under *Audiobooks on devices*. Playback remembers your place, and Controls ▸ Spoken Word Speed sets 0.75×–2× (audiobooks and podcasts).
-- **Podcasts:** a *Podcasts* page under LIBRARY. Subscribe… takes a feed address (`https://`, `feed://`, `itpc://`) or searches Apple's free podcast directory (lookup only). Per show: refresh every hour/day/week/manually (a background timer checks while Glir runs; conditional GET with ETag/Last-Modified, permanent redirects followed), download the newest N / all unplayed / manually, delete after played / a week after, episode order. Episodes download to `Media/Podcasts/<Show>/` and play as tracks that resume where you stopped and count as played at 95%; Play Next / Up Next work. Unplayed filter, OPML import/export. Device sync: all unplayed / selected shows / none, into a configurable folder (default `Podcasts`, may be nested such as `Audiobooks/Podcasts`); only unplayed downloaded episodes go on, played ones are removed at the next sync.
-- **Import:** drag in files or folders. Anything that isn't an MP3 (FLAC, AAC/M4A, WAV, AIFF, OGG, …) is converted with LAME (V0 by default). Files are copied into `~/Music/Glir/Media/Artist/Album/NN Title.mp3`.
-- **Get Info (⌘I):** edit one song or many at once (fields that differ show as "Mixed"). Tags are written into the file as ID3v2.3, the file is renamed to match, and other tag data (lyrics, ReplayGain, sort orders, …) is preserved.
-- **Look Up Online (⌘L):** finds the album on MusicBrainz and shows the changes before applying them. Matching uses track numbers, song lengths and fuzzy titles, so rips named "Track 01" still match.
-- **Look Up Audiobook…:** title, author, narrator, series, year, description and cover from Audible/Audnexus, Open Library and (with a key) Hardcover, with a per-field preview. See *Online lookup*.
-- **Get Album Artwork:** fetches covers from the Cover Art Archive, using confident matches only.
-- **Identify by Sound (⇧⌘L):** fingerprints files with Chromaprint, identifies them on AcoustID, and groups them into albums. Works even when tags are missing.
-- **CD ripping:** identifies the disc by its MusicBrainz Disc ID, lets you choose an edition, shows editable names and the cover, then imports. A CD can be shown, offered for import, or imported automatically when inserted.
-- **Housekeeping:** File ▸ Show Duplicates (⌥ for exact matches) with keep-the-best removal; missing files are marked "!" and can be located (siblings in the same old folder are fixed too); an *Automatically Add to Glir* watch folder; Undo/Redo for edits, removals and playlists; playlist import/export (M3U, M3U8, PLS, text, iTunes XML); an iTunes-compatible `Glir Library.xml`; library backup/restore; hold Option at launch to choose another library.
-- **Device sync:**
-  - Automatic or manual; the whole library, selected playlists/artists/albums/genres, or nothing.
-  - Audiobooks separately: all, selected books, or none.
-  - Drag songs onto the device; capacity bar; safe eject; rename the device.
-  - **Convert on sync:** per device, "Convert higher bit rate songs to 128/192/256 kbps MP3" (off by default). Conversions are cached in `~/Music/Glir/Sync Cache` (keyed by song, modification time and rate); plan and capacity numbers use the converted size. Library files are never changed.
-  - **Autofill:** per device, fill the remaining space with random / highest rated / least played / most recently added songs, keeping a chosen amount free. The Autofill button replaces the previous fill; optionally it also tops up on every automatic sync. Autofilled songs are flagged in the device manifest, so they are the first to be replaced.
-  - **Play counts back:** optional per device. Reads Rockbox's `.scrobbler.log` (`#AUDIOSCROBBLER/1.1`; listened entries only) and adds the plays to the library. Innioasis documents no play-count or scrobble log for the stock Y2 firmware, so this only does anything when the player runs Rockbox with its scrobbler enabled.
-  - **Players:** presets for Innioasis Y2, Rockbox (FLAC/OGG/Opus/M4A, `.m3u8` in `/Playlists`), generic USB/SD card (MP3, `.m3u`) and FiiO/HiBy (MP3/FLAC/M4A); the profile name is editable per device.
-  - **Several devices:** *File ▸ Sync All Devices* (⌥⇧⌘S) queues every set-up device and syncs them one after another with a combined progress bar; automatic syncs of devices that connect together queue the same way.
-  - Glir only ever changes files it put on the device itself.
-  - It strips macOS's hidden `._` files and won't silently overwrite a device that another library synced.
+## Screenshots
+All screenshots show generated demo data only (invented artists, synthesised audio, test-pattern covers); see [docs/images/README.md](docs/images/README.md).
 
 | | |
 |---|---|
-| ![Album List view](docs/screenshots/album-list.png) | ![Grid view](docs/screenshots/grid.png) |
-| ![Audiobooks](docs/screenshots/audiobooks.png) | ![Device sync with audiobooks](docs/screenshots/device-audiobooks.png) |
-| ![Look Up Online](docs/screenshots/lookup.png) | ![Device sync](docs/screenshots/device.png) |
-| ![Get Info](docs/screenshots/info.png) | ![CD import](docs/screenshots/cd.png) |
+| ![Album list view](docs/images/album-list.png) | ![Album grid view](docs/images/album-grid.png) |
+| ![Audiobooks library](docs/images/audiobooks.png) | ![Device sync with an Innioasis Y2 profile](docs/images/device-y2.png) |
+| ![Get Info for an audiobook with series and narrator](docs/images/get-info.png) | ![Look Up Audiobook sheet](docs/images/lookup-audiobook.png) |
+| ![MiniPlayer](docs/images/mini-player.png) | ![Equalizer](docs/images/equalizer.png) |
+| ![Visualizer](docs/images/visualizer.png) | ![Settings](docs/images/settings.png) |
+
+## Contents
+[Features](#features) · [Install](#install) · [Requirements](#requirements) · [Build from source](#build-from-source) · [Where things are stored](#where-things-are-stored) · [Privacy](#privacy) · [Keyboard shortcuts](#keyboard-shortcuts) · [Online lookup](#online-lookup) · [Devices](#innioasis-y2-profile) · [AppleScript](#applescript) · [Status](#status-and-known-limitations) · [Troubleshooting](#troubleshooting) · [How this was built](#how-this-was-built) · [License](#license) · [Acknowledgements](#acknowledgements-and-disclaimers)
+
+## Features
+
+### Playback
+- **Library window:** brushed-metal window with a green "now playing" display and a sortable, striped track list; search, ratings, play counts, checkboxes, and playlists you can reorder by dragging. Smart playlists, folders, Up Next, and View Options.
+- **Views (⌥⌘3 / ⌥⌘4 / ⌥⌘5):** a song list, an iTunes-style *Album List* (each album a section with its cover beside its songs), or a *Grid* of covers. All follow search and the selected playlist; covers are cached as thumbnails in `~/Music/Glir/Artwork Cache`.
+- **MiniPlayer (⌥⌘M):** a compact strip with transport, volume and an LCD with a scrubber. *Show Artwork* puts the cover beside the text; type in its search field to find and play songs; the list button shows Up Next; the pin keeps it on top.
+- **Full screen and Now Playing:** ⌃⌘F for full screen; View ▸ Show Now Playing (⌥⌘F) is a full-screen artwork view.
+- **Visualizer (⌘T):** spectrum, waveform or both, fed from a tap on the engine output (installed only while the window is open). **Equalizer** with presets (⌥⌘E), loudness normalization options, gapless playback for MP3s that carry encoder-delay information, AirPlay speakers through the macOS output device list.
+- **macOS integration:** Dock menu, optional song-change notifications and menu-bar item (both off by default; Settings ▸ Desktop), media keys, AppleScript.
+
+### Library
+- **Import:** drag in files or folders. Anything that isn't an MP3 (FLAC, AAC/M4A, WAV, AIFF, OGG, ...) is converted with LAME (V0 by default). Files are copied into `~/Music/Glir/Media/Artist/Album/NN Title.mp3`.
+- **Get Info (⌘I):** edit one song or many at once (differing fields show "Mixed"). Tags are written into the file as ID3v2.3, the file is renamed to match, and other tag data (lyrics, ReplayGain, sort orders, ...) is preserved. Undo/Redo for edits, removals and playlists.
+- **Housekeeping:** File ▸ Show Duplicates (⌥ for exact matches) with keep-the-best removal; missing files are marked "!" and can be located; an *Automatically Add to Glir* watch folder; playlist import/export (M3U, M3U8, PLS, text, iTunes XML); an iTunes-compatible `Glir Library.xml`; library backup/restore; hold Option at launch to choose another library.
+- **Genius-style playlists (local, no account):** right-click a song ▸ *Start Genius* (⌥⌘G) builds a playlist of the most similar songs in *your* library (shared genre, artist, era, tags, co-play history, ratings, and optional cached ListenBrainz similar-artist hints), plus automatic *Genius Mixes* by genre and decade. Despite the menu name, this is Glir's own offline feature and has nothing to do with Apple's.
+
+### Ripping and import from CD
+- Identifies the disc by its MusicBrainz Disc ID, lets you choose an edition, shows editable names and the cover, then imports. A CD can be shown, offered for import, or imported automatically when inserted. Rips can be compared with the AccurateRip database (on by default; skipped quietly when offline). Burning a playlist to disc is available through macOS's disc burner.
+
+### Tagging and lookup
+- **Look Up Online (⌘L):** finds the album on MusicBrainz and shows the changes before applying them. Track numbers, lengths and fuzzy titles are used, so rips named "Track 01" still match.
+- **Get Album Artwork:** Cover Art Archive covers, confident matches only.
+- **Identify by Sound (⇧⌘L):** Chromaprint fingerprints identified on AcoustID, grouped into albums; works when tags are missing. Needs your own free AcoustID application key.
+- **Look Up Audiobook...:** title, author, narrator, series, year, description and cover from Audible/Audnexus, Open Library and (with your key) Hardcover, with a per-field preview. See [Online lookup](#online-lookup).
+
+### Devices and audiobooks
+- **Audiobooks:** a separate library. Add them with File ▸ Add Audiobooks..., by dropping files on *Audiobooks*, or with *Mark as Audiobook*. M4B/M4A files are kept as they are, chapters intact. Playback remembers your place; Controls ▸ Spoken Word Speed sets 0.75x to 2x. Chapter lists (Nero `chpl` or QuickTime chapter tracks) skip chapters with Next/Previous. DRM-protected books (Audible AAX/AAXC, FairPlay) are refused, not converted.
+- **Device sync:** automatic or manual; whole library, selected playlists/artists/albums/genres, or nothing; audiobooks separately. Drag songs onto the device, capacity bar, safe eject. *Convert on sync* to 128/192/256 kbps (cache keeps library files untouched), *Autofill* the remaining space, and *Sync All Devices*. Presets for **Innioasis Y2**, **Rockbox**, generic USB/SD, and FiiO/HiBy; Glir only ever changes files it put on the device and strips macOS `._` junk.
+- Details for the Y2 layout, audiobook formats, combining multi-part books and adopting books already on a player are in [Innioasis Y2 profile](#innioasis-y2-profile) and [Audiobooks on devices](#audiobooks-on-devices).
+
+### Podcasts and radio
+- **Podcasts:** subscribe by feed address or search Apple's free podcast directory (lookup only); per-show refresh/download/delete rules, resume where you stopped, OPML import/export, optional device sync of unplayed episodes.
+- **Internet radio:** favorites, the radio-browser.info directory, custom streams (direct, PLS, M3U), ICY song titles.
+
+### Sharing (off by default)
+- Share your library (or selected playlists) with other Glirs on your local network (Bonjour `_glir._tcp`, HTTP with byte-range streaming, optional password, local peers only), and browse/stream/copy from theirs. An optional *web remote* gives a phone page with transport, volume and search. Interoperability with iTunes/DAAP clients is **not** implemented.
 
 ## Install
-Download `Glir-<version>.dmg` from the [Releases](https://github.com/creedofman/glir/releases) page, open it, and drag **Glir** onto **Applications**. Releases are universal (Apple silicon and Intel), signed with a Developer ID and notarized by Apple, so they open normally. ffmpeg, ffprobe and fpcalc are bundled; nothing else needs installing. A release marked UNSIGNED is a test build: right-click the app and choose Open the first time. Maintainers: see [docs/RELEASING.md](docs/RELEASING.md).
+Download `Glir-<version>.dmg` from the [Releases](https://github.com/creedofman/glir/releases) page, open it, and drag **Glir** onto **Applications**. Releases are universal (Apple silicon and Intel). Signed and notarized releases open normally. A release marked **UNSIGNED** (or a build you made yourself) is ad-hoc signed and not notarized: right-click the app, choose Open, and confirm the first time (or System Settings ▸ Privacy & Security ▸ Open Anyway). Each release also carries `glir-third-party-sources-<version>.tar.gz`, the source for the bundled GPL/LGPL tools. Maintainers: see [docs/RELEASING.md](docs/RELEASING.md).
+
+ffmpeg, ffprobe and fpcalc are bundled in releases; nothing else needs installing.
 
 ### Bundled third-party software and licensing
-Release builds include static `ffmpeg` and `ffprobe` (third-party builds from evermeet.cx for Intel and osxexperts.net for Apple silicon) and Chromaprint's `fpcalc`. These FFmpeg builds are compiled with GPL components (including LAME for MP3 encoding), so they are distributed under the GNU GPL v3; Glir only runs them as separate programs and its own code stays MIT. The corresponding source is available from FFmpeg ([ffmpeg.org/download.html](https://ffmpeg.org/download.html)) and the build providers above, and on request via an issue at github.com/creedofman/glir. Full details are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), which is also inside the app and the DMG.
+Glir's own code is MIT. Releases bundle static builds of `ffmpeg` and `ffprobe` (third-party builds, GNU **GPL v3** because they include GPL components such as LAME and x264) and Chromaprint's `fpcalc` (**LGPL 2.1**). Glir runs them only as separate programs. Licence texts are in [`licenses/`](licenses/) (also inside the app and DMG), and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) says exactly what is bundled, where it comes from, and how to obtain the corresponding source.
 
 ## Requirements
-- macOS 14 or later (developed on macOS 26, Intel)
-- To build from source: Xcode 16 or later / Swift 6 toolchain
+- macOS 14 (Sonoma) or later, Apple silicon or Intel (developed on macOS 26 on an Intel Mac; Apple silicon builds come from the universal release)
+- To build from source: Xcode 16 or later (Swift 6 toolchain)
 - ffmpeg for conversion and CD ripping: bundled in releases; when building from source use `scripts/fetch-ffmpeg.sh` or `brew install ffmpeg`
-- Optional: an [AcoustID application key](https://acoustid.org/new-application) for Identify by Sound
+- Optional: an [AcoustID application key](https://acoustid.org/new-application) for Identify by Sound; a [Hardcover](https://hardcover.app) API key for Hardcover lookups
 
-## Build
+## Build from source
 ```bash
 git clone https://github.com/creedofman/glir.git && cd glir
-scripts/fetch-ffmpeg.sh        # optional: pinned static ffmpeg/ffprobe (universal) into vendor/
-scripts/fetch-fpcalc.sh        # optional: downloads Chromaprint's fpcalc (LGPL) into vendor/
-scripts/build-app.sh release   # → build/Glir.app  (add --universal for arm64 + x86_64)
-scripts/make-dmg.sh            # → dist/Glir-<version>.dmg
+scripts/fetch-ffmpeg.sh        # optional: pinned static ffmpeg/ffprobe (universal) into vendor/ (GPL builds, see licensing above)
+scripts/fetch-fpcalc.sh        # optional: Chromaprint's fpcalc into vendor/
+scripts/build-app.sh release   # -> build/Glir.app  (add --universal for arm64 + x86_64)
+scripts/make-dmg.sh            # -> dist/Glir-<version>.dmg
 open build/Glir.app
 swift test                     # unit tests
 ```
-The build is ad-hoc signed for running on your own Mac.
+The build is ad-hoc signed for running on your own Mac. Without the fetch scripts, Glir uses Homebrew's `ffmpeg` and `chromaprint` if installed. Contributing: [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md).
 
-## How things are stored
+## Where things are stored
 | What | Where |
 |---|---|
 | Music files | `~/Music/Glir/Media/` |
@@ -82,52 +95,57 @@ The build is ad-hoc signed for running on your own Mac.
 | Per-device sync settings | `~/Music/Glir/Devices/<device-id>.json` |
 | On each device | `/.glir/device.json` (identity), `/.glir/manifest.json` (every file Glir put there), `/.metadata_never_index` |
 | Settings | macOS preferences domain `local.alex.glir` |
-| Secrets (sharing password / web PIN, AcoustID key) | macOS Keychain, service `local.alex.glir` (older values are moved there from preferences on first launch) |
+| Secrets (sharing password / web PIN, AcoustID and Hardcover keys) | macOS Keychain, service `local.alex.glir` |
 
-Glir was briefly called *Crate*. On first launch it moves `~/Music/Crate` to `~/Music/Glir`, carries over its settings, and renames a device's `.crate` folder to `.glir` the next time it syncs.
+Glir was briefly called *Crate*. On first launch it moves `~/Music/Crate` to `~/Music/Glir`, carries over settings, and renames a device's `.crate` folder to `.glir` at the next sync. (The `local.alex` prefix is the default bundle identifier; builds from your own fork can set `GLIR_BUNDLE_ID`.)
+
+## Privacy
+- **No telemetry, analytics, accounts or ads.** Glir does not phone home and has no auto-update check.
+- **The network is used only** for things you start or enable: MusicBrainz / Cover Art Archive / AcoustID lookups, audiobook lookups (Audible catalog, Audnexus, Open Library, Hardcover), podcast feeds and downloads, internet radio, optional ListenBrainz similar-artist hints (Controls ▸ Genius Uses Online Hints), AccurateRip checks while ripping, and library sharing on your local network (off by default).
+- Lookups send search terms (titles, artists, disc IDs, fingerprints) to those services, not your files. Nothing is sent until you click Look Up or switch the feature on.
+- Passwords and API keys are kept only in the macOS Keychain.
+- "Play counts back" reads Rockbox's `.scrobbler.log` from your own device; Glir does not upload scrobbles anywhere.
+
+## Keyboard shortcuts
+Shortcuts are shown in the menus. Highlights: Get Info ⌘I, Look Up Online ⌘L, Identify by Sound ⇧⌘L, MiniPlayer ⌥⌘M, Visualizer ⌘T, Equalizer ⌥⌘E, Start Genius ⌥⌘G, Now Playing ⌥⌘F, full screen ⌃⌘F, views ⌥⌘3/4/5, Sync All Devices ⌥⇧⌘S, Next/Previous Chapter ⌥⌘→/←, Chapters... ⌥⌘C. Media keys control playback.
 
 ## Online lookup
 
-*Look Up Audiobook…* (Get Info button, Advanced menu, and the right-click menu on audiobooks) fills in audiobook details from online catalogs. Nothing is sent until you click **Look Up**.
+*Look Up Audiobook...* (Get Info button, Advanced menu, and the right-click menu on audiobooks) fills in audiobook details from online catalogs. Nothing is sent until you click **Look Up**.
 
-- **Sources, in order:** Audible's public catalog search with [Audnexus](https://api.audnex.us) for detail by ASIN (title, author, narrator, series and part, year, description, cover); Hardcover (only when you have saved a key); Open Library. Results for the same book are merged and ranked by title/author similarity. A provider that fails or times out (10 s) is shown in the status line and doesn't stop the others. Each provider gets at most one request per second, with the User-Agent `Glir/1.0 (contact via github.com/creedofman/glir)`.
-- **Review before applying:** pick a result to see a Current / From lookup table with a checkbox per field (title, author, narrator, series, series part, year, description into Comment, cover). *Apply* is one Undo step; the cover is written into the file and the library. The file is only moved to match its new tags if you tick *Update file location*.
-- **Several books:** *Auto-Match All* applies the top result only when its title is at least 85% similar and the author matches; everything else is queued for you to choose. A summary is shown at the end.
-- **Narrator** is stored per song (library column `narrator`, migration v10) and written into MP3 files as ID3 `TXXX NARRATOR`. ffmpeg's MP4 muxer has no narrator atom, so for M4B/M4A the narrator is kept in the library only (not in the file). Series keeps its existing convention (`GLIR_SERIES` / `GLIR_SERIES_PART`, or Grouping "Series #N" in MP4).
-- **Hardcover key (optional):** Settings ▸ Lookup. It is stored **only in the macOS Keychain** (like the AcoustID key and sharing password): never in UserDefaults, the library database, backups, the iTunes XML, logs or error messages (errors are masked), and the field never shows it again. You can paste it with or without a leading "Bearer". For development, the environment variable `GLIR_HARDCOVER_KEY` is read (and never written anywhere).
-- **Keeping secrets out of git:** `.gitignore` covers `.env`, `*.key`, `*.secret`, `secrets.*`; the test `NoSecretsInRepoTests` scans sources, tests, scripts and docs for tokens; run `scripts/install-git-hooks.sh` once to install a pre-commit hook that runs the same checks on staged changes.
-- **Tests and demos never use the network:** providers talk through an `HTTPFetching` protocol; set `GLIR_LOOKUP_STUB=<folder>` (with `audible.json`, `audnexus.json`, `openlibrary.json`, `hardcover.json`, `cover.jpg`) to run the app against canned answers.
+> **Unofficial services.** Audible's catalog search and Audnexus are unofficial, community or undocumented interfaces. Glir has no affiliation with Audible, Amazon or Audnexus, and they may change or stop working at any time. You are responsible for using them in line with their terms. Glir sends at most one request per second per provider.
+
+- **Sources, in order:** Audible's public catalog search with [Audnexus](https://api.audnex.us) for detail by ASIN; Hardcover (only when you have saved a key); [Open Library](https://openlibrary.org). Results for the same book are merged and ranked by title/author similarity. A provider that fails or times out (10 s) is reported in the status line and doesn't stop the others. The User-Agent is `Glir/1.0 (contact via github.com/creedofman/glir)`.
+- **Review before applying:** pick a result to see a Current / From lookup table with a checkbox per field (title, author, narrator, series, series part, year, description, cover). *Apply* is one Undo step. The file is only moved to match its new tags if you tick *Update file location*.
+- **Several books:** *Auto-Match All* applies the top result only when its title is at least 85% similar and the author matches; everything else is queued for you.
+- **Narrator** is stored per song in the library and written into MP3 files as ID3 `TXXX NARRATOR`; for M4B/M4A it stays in the library only. Series is stored as `GLIR_SERIES` / `GLIR_SERIES_PART` (MP3) or Grouping `Series #N` (MP4).
+- **Hardcover key (optional):** Settings ▸ Lookup. It is stored **only in the macOS Keychain** and never shown again; errors are masked. Use of the Hardcover API is subject to Hardcover's terms and attribution requirements. For development, `GLIR_HARDCOVER_KEY` is read from the environment and never written anywhere.
+- **Keeping secrets out of git:** `.gitignore` covers `.env`, `*.key`, `*.secret`, `*.p12`, `*.p8`, `*.pem`; the test `NoSecretsInRepoTests` scans sources, tests, scripts and docs for tokens; `scripts/install-git-hooks.sh` installs a pre-commit hook that runs the same checks.
+- **Tests and demos never use the network:** providers talk through an `HTTPFetching` protocol; `GLIR_LOOKUP_STUB=<folder>` runs the app against canned answers (`scripts/make-book-lookup-stub.sh`).
+
+Data sources: MusicBrainz (core data CC0), Cover Art Archive, AcoustID, Open Library, Hardcover; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for terms and attribution.
 
 ## Innioasis Y2 profile
-`Music/<Artist>/<Album>/NN Title.mp3`, ID3v2.3 tags, embedded art shrunk to a 500 px baseline JPEG, and playlists at `Music/<Name>.m3u` (extended M3U with paths relative to `Music/`).
-Audiobooks have their own layout and format rules, see [Audiobooks on devices](#audiobooks-on-devices).
-To support another player, add a `DeviceProfile` in `Sources/GlirCore/DeviceSync.swift`.
-`scripts/y2-testkit.sh` writes a test set (art sizes, tag versions, sorting, playlist path styles) for checking a new player.
+`Music/<Artist>/<Album>/NN Title.mp3`, ID3v2.3 tags, embedded art shrunk to a 500 px baseline JPEG, and playlists at `Music/<Name>.m3u` (extended M3U with paths relative to `Music/`). Audiobooks have their own layout and format rules, see [Audiobooks on devices](#audiobooks-on-devices). To support another player, add a `DeviceProfile` in `Sources/GlirCore/DeviceSync.swift`; `scripts/y2-testkit.sh` writes a test set for checking a new player. *Innioasis* and *Y2* belong to their owner; Glir is not affiliated with them.
+
+Optional **Play counts back** reads Rockbox's `.scrobbler.log` and only does something when the player runs Rockbox with its scrobbler enabled; Innioasis documents no play-count log for the stock Y2 firmware.
 
 ## Audiobooks on devices
 Per [Innioasis's audiobook guide](https://www.innioasis.com/a/docs/y2/audiobook-app), the Y2's Audiobook app only treats files inside a top-level folder named exactly `Audiobooks` as books (resume and speed work only there), and it can't read DRM-protected M4B/AAX.
 
-**Layout** (the same shape is used in the library):
 | Book | Device path |
 |---|---|
 | Single file | `Audiobooks/<Author>/<Book>/<Book>.m4a` |
 | Series volume | `Audiobooks/<Author>/<Series>/<N - Title>/<N - Title>.m4a` |
 | Several files, not combined | `Audiobooks/<Author>/<Book>/NN Part.m4a` |
-| Flat option (device page) | `Audiobooks/<Author> - <Book>/…` |
+| Flat option (device page) | `Audiobooks/<Author> - <Book>/...` |
 
-A `cover.jpg` (JPEG, at most 600 px, made from the book's embedded art) is written beside each book; Glir owns it, so it goes when the book does. An existing `cover.jpg` that Glir didn't write is never replaced. Switch it off in Settings ▸ Audiobooks on devices.
-
-**Format:** device files are always M4A (AAC) with chapters. Non-protected AAC in an MP4 container (`.m4b`, `.m4a`, `.mp4`) is copied bit-for-bit and named `.m4a`. Everything else (MP3 parts, FLAC, OGG, WAV, AIFF, ALAC…) is converted with ffmpeg to AAC at 64, 96 or 128 kbps (Settings; 64 is mono), keeping tags, chapters and cover. Library originals are never changed; results are cached in the Sync Cache.
-
-**Combine multi-part books:** a book with two or more files becomes one M4A with one chapter per file (titled by the track title, or "Part N"). On by default (Settings), with a per-device override. The merged file is cached by track ids, modification times and settings.
-
-**DRM:** Audible AAX/AAXC, FairPlay M4P and M4B/M4A with DRM codecs (`drms`, `aavd`, `aax`…, found with ffprobe) are refused at import with a message listing the files, and are never copied to a device (the sync reports them).
-
-**Series:** *Series* and *Series Part* are Get Info fields (Details). They are stored in the library, in MP3 as `TXXX` `GLIR_SERIES` / `GLIR_SERIES_PART`, and in MP4 as Grouping `Series #N`. Untagged files are read from where they are: `…/Author/Book/file`, `…/Author/Series/N - Title/file`, or `N - Title` file names. `.m4a`/`.m4b`/`.mp3` anywhere under a folder called `Audiobooks` are added as audiobooks automatically.
-
-**Adopt Existing Audiobooks…** (device page): for a drive that already has books in `Audiobooks/`, Glir scans it read-only and matches the files to library books (series + part, title and author, or duration within 2 s). A summary lists matched and unmatched files; adopting records the matches in the device manifest by path and size, so they aren't copied again and are only removed if you later deselect the book. Unmatched files, covers and `.chapters.txt` files stay untouched.
-
-**Cleanup and safety:** each sync removes `.DS_Store`, `._*`, `Thumbs.db`, `desktop.ini` and Glir's own `.glir-*.tmp` / `.crate-*.tmp` files inside the managed folders, then folders left empty (checkbox *Clean up junk files* in Settings and per device). Glir never deletes or overwrites any other file it didn't write; if a wanted path is taken by one, the new file gets " 2" in its name and the sync says so.
+- **Cover:** a `cover.jpg` (JPEG, at most 600 px) is written beside each book; Glir owns it. An existing `cover.jpg` that Glir didn't write is never replaced.
+- **Format:** device files are M4A (AAC) with chapters. Non-protected AAC in an MP4 container is copied bit-for-bit and named `.m4a`; everything else (MP3 parts, FLAC, OGG, WAV, ALAC...) is converted to AAC at 64, 96 or 128 kbps. Library originals are never changed.
+- **Combine multi-part books:** two or more files become one M4A with one chapter per file (on by default, per-device override).
+- **DRM:** Audible AAX/AAXC, FairPlay M4P and DRM'd M4B/M4A are refused at import with a message and are never copied to a device.
+- **Adopt Existing Audiobooks...** (device page): scans a drive that already has books read-only and matches them to library books, so they aren't copied again.
+- **Cleanup and safety:** each sync removes `.DS_Store`, `._*`, `Thumbs.db`, `desktop.ini` and Glir's own temp files inside the managed folders. Glir never deletes or overwrites any other file it didn't write.
 
 ## Project layout
 | Path | Contents |
@@ -135,36 +153,65 @@ A `cover.jpg` (JPEG, at most 600 px, made from the book's embedded art) is writt
 | `Sources/GlirCore` | No UI: models, SQLite (GRDB), ID3 reader/writer, importer/encoder, editor, device sync, MusicBrainz, CD TOC / Disc ID, AcoustID |
 | `Sources/Glir` | AppKit app: windows, controls, player, device/CD pages, lookup, settings |
 | `Tests/GlirCoreTests` | Unit tests, with MusicBrainz response fixtures |
-| `scripts/` | Build, fetch-ffmpeg/fpcalc, make-dmg, notarize, dev harness, test-data generators |
-| `branding/` | Icon source, icon set, wordmark, social preview (see `branding/README.md`) |
+| `scripts/` | Build, fetch tools, make-dmg, notarize, dev harness, demo-data generators, screenshots |
+| `branding/` | Icon source and generator, icon set, wordmark, social preview (see `branding/README.md`) |
+| `licenses/` | Full licence texts for Glir and its third-party components |
+| `docs/` | Releasing, contributing, screenshots |
 
 ### Development harness
-`GLIR_LIBRARY_ROOT=/tmp/x` runs against a throwaway library. In that mode real devices are ignored, except one named with `GLIR_DEMO_DEVICE`.
-Other hooks: `GLIR_IMPORT`, `GLIR_PLAY`, `GLIR_SNAPSHOT`, `GLIR_DEMO_DIR`, `GLIR_DEMO_CD` (use with `scripts/make-fake-cd.sh`), `GLIR_DEMO_LOOKUP`, `GLIR_DEMO_INFO`, `GLIR_DEMO_ALBUMS` (album views + audiobooks; use with `scripts/make-demo-audiobooks.sh`), `GLIR_DEMO_PODCASTS=<feed url>` (podcast tour; use with `scripts/make-demo-podcast.sh`), `GLIR_DEMO_M9` (Genius tour; use with `scripts/make-genius-demo.sh`), `GLIR_DEMO_AB` (audiobook tour: adopt + sync; `GLIR_IMPORT` is a folder named `Audiobooks`), `GLIR_DEMO_MINI` (MiniPlayer / Now Playing / visualizer snapshots), `GLIR_DEMO_SCRIPT=<file.applescript>` (runs a script against the instance itself, no Automation prompt). To test a throwaway copy without touching `build/Glir.app`: `GLIR_APP_OUT=/tmp/x/Glir.app GLIR_BUNDLE_ID=local.alex.glir.test scripts/build-app.sh release`.
+`GLIR_LIBRARY_ROOT=/tmp/x` runs against a throwaway library. In that mode real devices are ignored, except one named with `GLIR_DEMO_DEVICE`. Other hooks: `GLIR_IMPORT`, `GLIR_PLAY`, `GLIR_SNAPSHOT` (window-only PNG), `GLIR_DEMO_DIR`, `GLIR_DEMO_CD` (with `scripts/make-fake-cd.sh`), `GLIR_DEMO_LOOKUP`, `GLIR_DEMO_BOOKLOOKUP` (with `GLIR_LOOKUP_STUB`), `GLIR_DEMO_INFO`, `GLIR_DEMO_ALBUMS` (with `scripts/make-demo-audiobooks.sh`), `GLIR_DEMO_PODCASTS`, `GLIR_DEMO_M9` (Genius tour), `GLIR_DEMO_AB`, `GLIR_DEMO_MINI`, `GLIR_DEMO_SCRIPT=<file.applescript>`. `scripts/make-screenshots.sh` regenerates `docs/images/` from demo data. To test a throwaway copy without touching `build/Glir.app`: `GLIR_APP_OUT=/tmp/x/Glir.app GLIR_BUNDLE_ID=local.alex.glir.test scripts/build-app.sh release`.
 
 ## AppleScript
-Glir ships a scripting dictionary (`Resources/Glir.sdef`, bundled by `scripts/build-app.sh`):
+Glir ships a scripting dictionary (`Resources/Glir.sdef`):
 ```applescript
 tell application "Glir"
     player state                       -- stopped / playing / paused
-    name of current track & " — " & artist of current track
+    name of current track & " by " & artist of current track
     set sound volume to 60             -- 0-100
     set player position to 30
     set rating of current track to 80  -- 0-100, 20 per star
     play track "Blue Room"
     play playlist "Road Trip"
-    set hits to search tracks for "ezra cole"   -- list of tracks
+    set hits to search tracks for "ezra cole"
     playpause / pause / stop / next track / previous track
     count of tracks, name of every playlist
 end tell
 ```
-The first time another app (Terminal, Script Editor) controls Glir, macOS asks for Automation permission.
-Not included: App Intents / Shortcuts actions (they need Xcode's App Intents metadata step, which a Swift Package build doesn't run) and a Notification Center widget (WidgetKit needs an app-extension bundle signed with a developer identity and an app group; ad-hoc builds can't load one). The optional menu-bar item stands in for the widget.
+The first time another app (Terminal, Script Editor) controls Glir, macOS asks for Automation permission. Not included: App Intents / Shortcuts actions and a Notification Center widget (both need Xcode metadata or signed extensions that a Swift Package build cannot produce).
 
-## Roadmap
-- Gapless playback
-- Verified CD rips (AccurateRip)
+## Status and known limitations
+Glir follows a milestone plan modelled on iTunes 12.1.2 (the last version with local-library features such as Genius, sharing and device sync). **Milestones M1 to M9 are implemented**, covering playback, library, import/ripping, tagging and lookup, devices, audiobooks, podcasts, radio, sharing and Genius-style playlists. It is a young project mostly exercised by one person. Known gaps, stated plainly:
+
+- **Not tested on real hardware:** AirPlay output, disc burning, and library sharing between two real Macs on a LAN have only been checked in code and in simulation/loopback.
+- **Y2 chapter skipping is unverified:** Glir writes chapters into M4A files, but whether the Y2's own firmware skips them has not been confirmed. The Y2 is the primary target; the Rockbox, generic and FiiO/HiBy presets have had less testing.
+- **Gapless playback and AccurateRip checks** are implemented but have mostly been exercised with generated material, not a large collection of real discs.
+- **Rockbox play counts** only work if the player writes a `.scrobbler.log`.
+- **Not implemented:** DAAP/iTunes-client sharing, App Intents/Shortcuts, a widget, and App Store distribution (needs the sandbox).
+- Audiobook lookups depend on **unofficial** services that can change or break without notice.
+- The in-app *Genius* name is kept for now; it is a local similarity feature and not Apple's.
+- English UI only. VoiceOver and other accessibility features have not been audited.
+
+Ideas and bug reports are welcome; see [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md).
+
+## Troubleshooting
+- **"Glir can't be opened because Apple cannot check it":** you have an unsigned/ad-hoc build. Right-click the app ▸ Open, or System Settings ▸ Privacy & Security ▸ Open Anyway.
+- **Conversion or ripping does nothing:** ffmpeg is missing. Use a release build, run `scripts/fetch-ffmpeg.sh`, or `brew install ffmpeg`. *Identify by Sound* also needs `fpcalc` and your AcoustID key (Settings).
+- **Device not shown:** it must be a mounted volume (FAT32/exFAT). Glir ignores real devices when started with `GLIR_LIBRARY_ROOT`. Use File ▸ Eject in Glir before unplugging.
+- **A song shows "!":** its file moved; select it and use Locate.
+- **Lookup finds nothing:** check your connection, the status line for the provider that failed, and your Hardcover/AcoustID key in Settings. Audiobook providers are unofficial and may be down.
+- **Sharing can't be found:** both Macs must be on the same network; allow incoming connections when macOS asks and check System Settings ▸ Privacy & Security ▸ Local Network.
+- **Start over / use another library:** hold Option while launching, or move `~/Music/Glir` aside.
+
+## How this was built
+Glir was **designed and developed with Claude (Anthropic) working as an AI coding assistant**, in Claude Code sessions directed by the maintainer. The maintainer decides what to build, reviews the changes, runs the tests and releases, and owns the project and its licence; the assistant wrote much of the code, tests and documentation under that direction. Commits made in those sessions carry a `Co-Authored-By: Claude ...` trailer. Contributors are welcome to use AI tools too, if they say so in the pull request and take responsibility for the result (see [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md)).
 
 ## License
-MIT. See [`LICENSE`](LICENSE). Third-party components, data and services are listed in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
-Glir is an independent project, not affiliated with Apple, Innioasis, or the Tolkien Estate.
+MIT. See [`LICENSE`](LICENSE) (copyright the maintainer, Alex / creedofman). Bundled and linked third-party components keep their own licences: [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) and [`licenses/`](licenses/). Security issues: [SECURITY.md](SECURITY.md). Community standards: [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
+
+## Acknowledgements and disclaimers
+- Data and services: [MusicBrainz](https://musicbrainz.org) (core data CC0; please consider supporting it), [Cover Art Archive](https://coverartarchive.org), [AcoustID](https://acoustid.org) and [Chromaprint](https://github.com/acoustid/chromaprint), [Open Library](https://openlibrary.org), [Hardcover](https://hardcover.app), [radio-browser.info](https://www.radio-browser.info), [ListenBrainz](https://listenbrainz.org), AccurateRip. Software: [FFmpeg](https://ffmpeg.org), [LAME](https://lame.sourceforge.io), [GRDB.swift](https://github.com/groue/GRDB.swift).
+- **Unofficial lookups:** Audible and Audnexus are used through unofficial interfaces; Glir is not affiliated with or endorsed by Audible, Amazon or Audnexus. Audible and Amazon are trademarks of Amazon.com, Inc. or its affiliates. Using these interfaces is your responsibility under their terms.
+- **Apple:** Glir is inspired by iTunes but is an independent project, not affiliated with, endorsed by or sponsored by Apple Inc., and uses no Apple artwork or code. Apple, iTunes, iPod, AirPlay, Mac and macOS are trademarks of Apple Inc. Glir's Genius-style playlists are a local feature unrelated to Apple's Genius.
+- **Innioasis:** Glir is not affiliated with Innioasis. *Innioasis* and *Y2* are names of their owner and are used only to say which player Glir supports.
+- **Glir** is a Sindarin word from J.R.R. Tolkien's languages; Glir is not affiliated with the Tolkien Estate or Middle-earth Enterprises. The app icon and wordmark were created for this project and use no Tolkien artwork.
+- Everything in `docs/images/` is generated demo data.

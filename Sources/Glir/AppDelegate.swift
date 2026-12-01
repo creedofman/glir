@@ -209,6 +209,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         func later(_ s: Double, _ f: @escaping @MainActor () -> Void) {
             DispatchQueue.main.asyncAfter(deadline: .now() + s) { MainActor.assumeIsolated { f() } }
         }
+        if env("GLIR_DEMO_ABOUT") != nil {   // standard About panel (shows Resources/Credits.html): GLIR_DEMO_ABOUT=1 GLIR_DEMO_DIR=<out>
+            later(1.5) {
+                NSApp.orderFrontStandardAboutPanel(nil)
+                later(1.5) {
+                    if let win = NSApp.windows.first(where: { $0.isVisible && $0.className.contains("About") }) ?? NSApp.windows.first(where: { $0.isVisible && $0.title.isEmpty && $0 !== self.mainWindow.window }) {
+                        self.snapshot(win, to: base.appendingPathComponent("about.png"))
+                    } else { log("no About window found") }
+                    log("demo done")
+                }
+            }
+            return
+        }
         if env("GLIR_DEMO_LOOKUP") == "1" { lookupTour(base); return }
         if env("GLIR_DEMO_BOOKLOOKUP") != nil { bookLookupTour(base); return }
         if env("GLIR_DEMO_CD") != nil { cdTour(base); return }
@@ -840,8 +852,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                     later(3) {
                         let t = self.store.tracks.first { $0.id == book.id }
                         log("book lookup applied: title=\(t?.title ?? "-") author=\(t?.artist ?? "-") narrator=\(t?.narrator ?? "-") series=\(t?.series ?? "-") #\(t?.seriesPart ?? 0) year=\(t?.year ?? 0) art=\(t?.hasArtwork ?? false) path=\(t?.relativePath ?? "-")")
-                        w.showSettings(nil)
-                        later(1) { self.snapshot(w.settingsWindow.window!, to: base.appendingPathComponent("21-settings-lookup.png")) }
+                        w.sourceList.select(.audiobooks); w.setViewModeForDemo(0)
+                        later(0.8) {
+                            if let id = book.id { w.activeSelectionForDemo(select: id) }
+                            w.getInfo(nil)
+                            later(1) {
+                                if let win = NSApp.windows.first(where: { $0 is NSPanel && $0.isVisible && $0.title != "Glir Settings" }) { self.snapshot(win, to: base.appendingPathComponent("22-info-audiobook.png")); win.close() }
+                                w.showSettings(nil)
+                                later(1) { self.snapshot(w.settingsWindow.window!, to: base.appendingPathComponent("21-settings-lookup.png")); log("demo done") }
+                            }
+                        }
                     }
                 }
             }
