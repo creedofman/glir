@@ -135,6 +135,10 @@ final class DeviceViewController: NSViewController {
     private let booksNone = NSButton(radioButtonWithTitle: "No audiobooks", target: nil, action: nil)
     private let booksList = CheckList(title: "Books")
     private let bookLayout = NSPopUpButton()
+    private let combineCheck = NSButton(checkboxWithTitle: "Combine multi-part books into one file", target: nil, action: nil)
+    private let junkCheck = NSButton(checkboxWithTitle: "Clean up junk files (.DS_Store etc.) on sync", target: nil, action: nil)
+    private let adoptButton = NSButton(title: "Adopt Existing Audiobooks…", target: nil, action: nil)
+    private let notesLabel = NSTextField(wrappingLabelWithString: "")
     private let podsAll = NSButton(radioButtonWithTitle: "All unplayed episodes", target: nil, action: nil)
     private let podsSelected = NSButton(radioButtonWithTitle: "Selected shows", target: nil, action: nil)
     private let podsNone = NSButton(radioButtonWithTitle: "No podcasts", target: nil, action: nil)
@@ -246,14 +250,20 @@ final class DeviceViewController: NSViewController {
         bookLayout.action = #selector(layoutChanged)
         let layoutLabel = NSTextField(labelWithString: "Folders on the device:")
         layoutLabel.font = .systemFont(ofSize: 11)
-        let bookNote = NSTextField(wrappingLabelWithString: "Books go in the player's Audiobooks folder so it remembers your place and lets you change speed. M4B chapters are kept.")
+        for b in [combineCheck, junkCheck] { b.target = self; b.action = #selector(bookOptionChanged); b.font = .systemFont(ofSize: 11) }
+        adoptButton.bezelStyle = .rounded; adoptButton.controlSize = .small
+        adoptButton.target = self; adoptButton.action = #selector(adoptClicked)
+        notesLabel.font = .systemFont(ofSize: 10); notesLabel.textColor = .secondaryLabelColor
+        notesLabel.preferredMaxLayoutWidth = 260
+        notesLabel.widthAnchor.constraint(equalToConstant: 260).isActive = true
+        let bookNote = NSTextField(wrappingLabelWithString: "Books go in the player's Audiobooks folder as M4A with chapters (AAC is copied as it is, other formats are converted), so it remembers your place and lets you change speed. Series use Author/Series/N - Title/.")
         bookNote.font = .systemFont(ofSize: 10)
         bookNote.textColor = .secondaryLabelColor
         bookNote.preferredMaxLayoutWidth = 260
         bookNote.setContentCompressionResistancePriority(.required, for: .vertical)
         bookNote.widthAnchor.constraint(equalToConstant: 260).isActive = true
         let bookRadios = NSStackView(views: [bookHeading, booksAll, booksSelected, booksNone,
-                                             NSStackView(views: [layoutLabel, bookLayout]), bookNote])
+                                             NSStackView(views: [layoutLabel, bookLayout]), combineCheck, junkCheck, bookNote, adoptButton, notesLabel])
         bookRadios.orientation = .vertical
         bookRadios.alignment = .leading
         bookRadios.spacing = 6
@@ -493,6 +503,12 @@ final class DeviceViewController: NSViewController {
             booksList.checked = s.books
             booksList.isEnabled = s.audiobookScope == .selected
             bookLayout.selectItem(at: s.nestedBooks ? 0 : 1)
+            let ab = AudiobookOptions.resolved(for: s)
+            combineCheck.state = ab.combine ? .on : .off
+            junkCheck.state = ab.cleanJunk ? .on : .off
+            adoptButton.isEnabled = !busy
+            notesLabel.stringValue = busy ? "" : devices.lastNotes.joined(separator: "\n")
+            notesLabel.isHidden = notesLabel.stringValue.isEmpty
             podsAll.state = s.podcastScope == .everything ? .on : .off
             podsSelected.state = s.podcastScope == .selected ? .on : .off
             podsNone.state = s.podcastScope == .nothing ? .on : .off
@@ -624,6 +640,13 @@ final class DeviceViewController: NSViewController {
         refresh()
     }
 
+    func scrollToBooksForDemo() {
+        guard let doc = settingsScroll?.documentView else { return }
+        doc.layoutSubtreeIfNeeded()
+        let r = adoptButton.convert(adoptButton.bounds, to: doc).union(notesLabel.convert(notesLabel.bounds, to: doc))
+        doc.scrollToVisible(r.insetBy(dx: 0, dy: -60))
+    }
+
     func scrollToBottomForDemo() {
         guard let sv = settingsScroll, let doc = sv.documentView else { return }
         doc.scroll(NSPoint(x: 0, y: max(0, doc.bounds.height - sv.contentView.bounds.height)))
@@ -665,6 +688,53 @@ final class DeviceViewController: NSViewController {
     @objc private func syncAllClicked() {
         devices.syncAll()
         refresh()
+    }
+
+    @objc private func bookOptionChanged() {
+        guard let url = volume else { return }
+        devices.updateSettings(url) { s in
+            s.combineMultipart = self.combineCheck.state == .on
+            s.cleanJunk = self.junkCheck.state == .on
+        }
+        refresh()
+    }
+
+    @objc private func adoptClicked() {
+        guard let url = volume, let d = devices.device(at: url), let window = view.window else { return }
+        if d.manifest.belongsToAnotherLibrary(LibraryPaths.libraryID) {
+            let a = NSAlert(); a.messageText = "This device belongs to another Glir library"
+            a.informativeText = "Sync it from that library, or replace its contents with a normal sync first."
+            a.beginSheetModal(for: window); return
+        }
+        adoptButton.isEnabled = false
+        adoptButton.title = "Scanning…"
+        Task { @MainActor in
+            let result = await devices.scanForAdoption(url)
+            adoptButton.title = "Adopt Existing Audiobooks…"
+            adoptButton.isEnabled = true
+            guard let result else { return }
+            let a = NSAlert()
+            if result.matched.isEmpty && result.unmatched.isEmpty {
+                a.messageText = "No unmanaged audiobooks found"
+                a.informativeText = "Everything in the device's Audiobooks folder is already managed by Glir, or the folder is empty."
+                _ = await a.beginSheetModal(for: window); return
+            }
+            a.messageText = "Adopt existing audiobooks"
+            a.informativeText = "\(result.matched.count) file\(result.matched.count == 1 ? "" : "s") match books in your library and \(result.unmatched.count) don't. Adopted files stay exactly where they are; Glir just remembers them as its own so they aren't copied again (and removes them only if you later deselect the book). Unmatched files are left alone."
+            var text = "MATCHED (\(result.matched.count))\n"
+            for m in result.matched { text += "  \(m.file.path)  ->  \(FileNaming.bookTitle(m.tracks[0])) [\(m.reason)]\n" }
+            text += "\nNOT MATCHED (\(result.unmatched.count))\n"
+            for f in result.unmatched { text += "  \(f.path)\n" }
+            let tv = NSTextView(frame: NSRect(x: 0, y: 0, width: 480, height: 220))
+            tv.isEditable = false; tv.font = .monospacedSystemFont(ofSize: 10, weight: .regular); tv.string = text
+            let sv = NSScrollView(frame: tv.frame); sv.documentView = tv; sv.hasVerticalScroller = true; sv.borderType = .bezelBorder
+            a.accessoryView = sv
+            if !result.matched.isEmpty { a.addButton(withTitle: "Adopt \(result.matched.count) File\(result.matched.count == 1 ? "" : "s")") }
+            a.addButton(withTitle: result.matched.isEmpty ? "OK" : "Cancel")
+            a.beginSheetModal(for: window) { resp in
+                if resp == .alertFirstButtonReturn, !result.matched.isEmpty { self.devices.adopt(result, on: url); self.refresh() }
+            }
+        }
     }
 
     @objc private func layoutChanged() {

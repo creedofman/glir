@@ -61,7 +61,7 @@ public struct DeviceProfile: Codable, Equatable {
 
     /// Device path for a track. Music: `Music/Artist/Album/NN Title.mp3`.
     /// Audiobooks: `Audiobooks/Author/Book/NN Chapter.ext` (or `Author - Book/` when not nested).
-    public func devicePath(for t: Track, nestedBooks: Bool = true, extensionOverride: String? = nil) -> String {
+    public func devicePath(for t: Track, nestedBooks: Bool = true, extensionOverride: String? = nil, single: Bool? = nil) -> String {
         if t.isPodcast {
             // Podcasts/<Show>/<date> <Episode>.ext — the date-prefixed library file name keeps episodes in order
             let name = (t.relativePath as NSString).lastPathComponent
@@ -69,8 +69,8 @@ public struct DeviceProfile: Codable, Equatable {
             return Self.cleanFolder(podcastFolder) + "/" + show + "/" + (name.isEmpty ? FileNaming.fileName(for: t) : name)
         }
         if t.isAudiobook {
-            let ext = t.fileExtension.isEmpty ? "mp3" : t.fileExtension
-            return audiobookFolder + "/" + FileNaming.bookPath(for: t, ext: ext, nested: nestedBooks)
+            let ext = extensionOverride ?? (t.fileExtension.isEmpty ? "mp3" : t.fileExtension)
+            return audiobookFolder + "/" + FileNaming.bookPath(for: t, ext: ext, nested: nestedBooks, single: single)
         }
         return musicFolder + "/" + FileNaming.relativePath(for: t, ext: extensionOverride ?? (t.fileExtension.isEmpty ? "mp3" : t.fileExtension))
     }
@@ -211,6 +211,10 @@ public struct DeviceSettings: Codable, Equatable {
     public var scrobbleCursor = 0
     /// The user's own name for this device's player profile (nil = the preset's name).
     public var profileName: String?
+    /// Audiobooks: merge multi-file books into one chapter-marked M4A (nil = the global default).
+    public var combineMultipart: Bool?
+    /// Remove .DS_Store, ._* … from the managed folders on every sync (nil = the global default, on).
+    public var cleanJunk: Bool?
     public init() {}
 
     public static let convertChoices = [128, 192, 256]
@@ -220,7 +224,7 @@ public struct DeviceSettings: Codable, Equatable {
     enum CodingKeys: String, CodingKey {
         case autoSync, scope, onlyChecked, playlistIds, artists, albums, genres, manualTrackIds, lastSync
         case audiobookScope, books, nestedBooks, podcastScope, podcastShows, podcastFolder
-        case convertKbps, autofill, syncPlayCountsBack, scrobbleCursor, profileName
+        case convertKbps, autofill, syncPlayCountsBack, scrobbleCursor, profileName, combineMultipart, cleanJunk
     }
 
     /// Tolerant decoding so settings saved by older versions keep working.
@@ -246,6 +250,8 @@ public struct DeviceSettings: Codable, Equatable {
         syncPlayCountsBack = try c.decodeIfPresent(Bool.self, forKey: .syncPlayCountsBack) ?? false
         scrobbleCursor = try c.decodeIfPresent(Int.self, forKey: .scrobbleCursor) ?? 0
         profileName = try c.decodeIfPresent(String.self, forKey: .profileName)
+        combineMultipart = try c.decodeIfPresent(Bool.self, forKey: .combineMultipart)
+        cleanJunk = try c.decodeIfPresent(Bool.self, forKey: .cleanJunk)
     }
 }
 
@@ -261,9 +267,13 @@ public struct SyncManifest: Codable, Equatable {
         public var variant: String? = nil
         /// Put there by Autofill (can be replaced by the next fill).
         public var autofill: Bool? = nil
+        /// Merged audiobooks: every library track this one file stands for (the entry is keyed by the first).
+        public var members: [Int64]? = nil
     }
     public var tracks: [String: Entry] = [:]   // key = track id
     public var playlists: [String] = []        // relative paths of .m3u files Glir wrote
+    /// `cover.jpg` files Glir wrote beside audiobooks (removed with the book).
+    public var covers: [String]? = nil
     /// The Glir library that last synced this device.
     public var libraryId: String?
     public init() {}
@@ -320,7 +330,12 @@ public struct SyncPlan {
         public var track: Track; public var path: String
         /// Re-encode to MP3 at this bit rate (from the Sync Cache) instead of copying.
         public var convertKbps: Int? = nil
+        /// Audiobooks: what to do (copy as .m4a, convert, merge) and the files that make up this device file.
+        public var action: AudiobookAction? = nil
+        public var members: [Track] = []
+        public var variant: String? = nil
     }
+    public struct Cover { public var folder: String; public var source: Track }
     /// Tracks in this plan that were chosen by Autofill.
     public var autofillIds: Set<Int64> = []
     public var copies: [Copy] = []
@@ -334,6 +349,12 @@ public struct SyncPlan {
     public var bytesToFree: Int64 = 0
     /// Songs left off because the player doesn't play their format (e.g. FLAC, AIFF).
     public var unsupported: [Track] = []
+    /// Audiobooks left off because they are copy-protected (track, reason).
+    public var protected: [(Track, String)] = []
+    /// Paths that were taken by a file Glir didn't put there, so the new file got another name (wanted, actual).
+    public var clashes: [(String, String)] = []
+    public var covers: [Cover] = []
+    public var audiobookOptions = AudiobookOptions()
 
     public var isEmpty: Bool { copies.isEmpty && deletions.isEmpty }
 }
@@ -419,26 +440,45 @@ public enum SyncPlanner {
 
     public static func plan(desired: [Track], playlists: [PlaylistContent], manifest: SyncManifest,
                             profile: DeviceProfile, volume root: URL, nestedBooks: Bool = true,
-                            convertKbps: Int? = nil, autofillIds: Set<Int64> = [], cache: TranscodeCache? = nil) -> SyncPlan {
+                            convertKbps: Int? = nil, autofillIds: Set<Int64> = [], cache: TranscodeCache? = nil,
+                            audiobooks: AudiobookOptions = AudiobookOptions(), mediaRoot: URL? = nil) -> SyncPlan {
         let fm = FileManager.default
         var plan = SyncPlan()
         plan.autofillIds = autofillIds
+        plan.audiobookOptions = audiobooks
         // A format the player can't play is fine when it gets converted to MP3 anyway.
         func playable(_ t: Track) -> Bool { t.isSpoken || profile.supportsMusic(t) || Conversion.target(t, kbps: convertKbps) != nil }
         plan.unsupported = desired.filter { !playable($0) }
-        let desired = desired.filter(playable)
+        var desired = desired.filter(playable)
+        // Audiobooks always become M4A (AAC); protected ones never go on a device.
+        let (bookUnits, protectedBooks) = AudiobookPlanner.units(for: desired.filter(\.isAudiobook), options: audiobooks, profile: profile,
+                                                                 nested: nestedBooks, mediaRoot: mediaRoot)
+        plan.protected = protectedBooks
+        let protectedIds = Set(protectedBooks.compactMap(\.0.id))
+        desired = desired.filter { !protectedIds.contains($0.id ?? -1) }
         let playable = Set(desired.compactMap(\.id))
         let playlists = playlists.map { PlaylistContent(name: $0.name, trackIds: $0.trackIds.filter { playable.contains($0) }) }
         plan.desired = desired
         plan.playlists = playlists
         let owned = Set(manifest.tracks.values.map { $0.path.lowercased() })
         var taken = Set<String>()        // lower-cased: FAT is case-insensitive
-        let ordered = desired.sorted { a, b in
+        let ordered = desired.filter { !$0.isAudiobook }.sorted { a, b in
             let k1 = [a.effectiveAlbumArtist, a.album].joined(separator: "\u{1}")
             let k2 = [b.effectiveAlbumArtist, b.album].joined(separator: "\u{1}")
             if k1 != k2 { return k1.localizedStandardCompare(k2) == .orderedAscending }
             if (a.discNumber ?? 1) != (b.discNumber ?? 1) { return (a.discNumber ?? 1) < (b.discNumber ?? 1) }
             return (a.trackNumber ?? 0) < (b.trackNumber ?? 0)
+        }
+        func unmanaged(_ candidate: String) -> Bool {
+            !owned.contains(candidate.lowercased()) && fm.fileExists(atPath: root.appendingPathComponent(candidate).path)
+        }
+        func place(_ base: String) -> String {
+            let path = FileNaming.unique(base) { candidate in
+                // taken in this plan, or an existing file Glir didn't put there (never overwrite those)
+                taken.contains(candidate.lowercased()) || unmanaged(candidate)
+            }
+            if path != base, unmanaged(base) { plan.clashes.append((base, path)) }
+            return path
         }
         // Keep what is already correct first so its paths are reserved.
         var needsCopy: [Track] = []
@@ -459,19 +499,45 @@ public enum SyncPlanner {
                 needsCopy.append(t)
             }
         }
+        var unitsToCopy: [BookUnit] = []
+        var unitPaths: [String] = []      // final device path of every unit (for covers)
+        var unitSources: [Track] = []
+        for u in bookUnits {
+            guard let id = u.lead.id else { continue }
+            if let e = manifest.tracks[String(id)], fm.fileExists(atPath: root.appendingPathComponent(e.path).path),
+               e.variant == "adopted" || (sameBase(e.path, u.path) && e.variant == u.variant && e.sourceSize == u.sourceSize) {
+                taken.insert(e.path.lowercased())
+                for m in u.tracks { if let mid = m.id { plan.assignedPaths[mid] = e.path } }
+                plan.keptCount += 1
+                unitPaths.append(e.path); unitSources.append(u.tracks.first(where: \.hasArtwork) ?? u.lead)
+            } else {
+                unitsToCopy.append(u)
+            }
+        }
         for t in needsCopy {
             let id = t.id!
             let conv = Conversion.target(t, kbps: convertKbps)
             let base = profile.devicePath(for: t, nestedBooks: nestedBooks, extensionOverride: conv == nil ? nil : "mp3")
-            let path = FileNaming.unique(base) { candidate in
-                let l = candidate.lowercased()
-                // taken in this plan, or an existing file Glir didn't put there (never overwrite those)
-                return taken.contains(l) || (!owned.contains(l) && fm.fileExists(atPath: root.appendingPathComponent(candidate).path))
-            }
+            let path = place(base)
             taken.insert(path.lowercased())
             plan.assignedPaths[id] = path
             plan.copies.append(.init(track: t, path: path, convertKbps: conv))
             plan.bytesToCopy += Conversion.deviceSize(t, kbps: convertKbps, cache: cache)
+        }
+        for u in unitsToCopy {
+            let path = place(u.path)
+            taken.insert(path.lowercased())
+            for m in u.tracks { if let mid = m.id { plan.assignedPaths[mid] = path } }
+            plan.copies.append(.init(track: u.lead, path: path, action: u.action, members: u.tracks, variant: u.variant))
+            plan.bytesToCopy += u.estimatedSize
+            unitPaths.append(path); unitSources.append(u.tracks.first(where: \.hasArtwork) ?? u.lead)
+        }
+        if audiobooks.cover {
+            var seen = Set<String>()
+            for (p, src) in zip(unitPaths, unitSources) where src.hasArtwork {
+                let folder = (p as NSString).deletingLastPathComponent
+                if seen.insert(folder.lowercased()).inserted { plan.covers.append(.init(folder: folder, source: src)) }
+            }
         }
         // Manifest entries not kept as-is: the track left the device, changed, or moved.
         let copying = Set(plan.copies.compactMap(\.track.id))
@@ -508,8 +574,16 @@ public enum SyncError: Error, LocalizedError {
     }
 }
 
+/// What a sync did besides copying (shown after the sync).
+public struct SyncReport {
+    public var junkRemoved = 0
+    public var notes: [String] = []
+    public var protectedFiles: [String] = []
+}
+
 public final class SyncEngine: @unchecked Sendable {
     private let lock = NSLock()
+    public private(set) var report = SyncReport()
     private var _cancelled = false
     public var isCancelled: Bool {
         get { lock.lock(); defer { lock.unlock() }; return _cancelled }
@@ -525,6 +599,8 @@ public final class SyncEngine: @unchecked Sendable {
                     cache: TranscodeCache? = nil, progress: (SyncProgress) -> Void) throws -> SyncManifest {
         let fm = FileManager.default
         var manifest = start
+        report = SyncReport()
+        var touched = Set<URL>()      // folders to tidy up afterwards
         if let libraryID { manifest.libraryId = libraryID }
         if let avail = availableBytes {
             let needed = plan.bytesToCopy - plan.bytesToFree
@@ -543,8 +619,7 @@ public final class SyncEngine: @unchecked Sendable {
             progress(SyncProgress(done: done, total: total, current: "Removing " + (path as NSString).lastPathComponent))
             let u = root.appendingPathComponent(path)
             try? fm.removeItem(at: u)
-            let top = path.split(separator: "/").first.map(String.init) ?? profile.musicFolder
-            pruneEmptyFolders(from: u.deletingLastPathComponent(), stopAt: root.appendingPathComponent(top))
+            touched.insert(u.deletingLastPathComponent())
             done += 1
         }
         try manifest.write(volume: root)
@@ -559,6 +634,38 @@ public final class SyncEngine: @unchecked Sendable {
             let tmp = dest.deletingLastPathComponent().appendingPathComponent(".glir-" + UUID().uuidString + ".tmp")
             var written: Int64
             var audio = src
+            if let action = c.action {
+                // audiobooks: always M4A. AAC in MP4 is copied bit-for-bit, everything else is converted or merged.
+                let members = c.members.isEmpty ? [c.track] : c.members
+                if let why = members.compactMap({ t in DRMCheck.protection(url: mediaRoot.appendingPathComponent(t.relativePath)) }).first {
+                    report.protectedFiles.append(c.track.title + " (" + why + ")")
+                    done += 1
+                    continue
+                }
+                let file: URL
+                switch action {
+                case .copy: file = src
+                case .aac(let k):
+                    progress(SyncProgress(done: done, total: total, current: "Converting " + c.track.title))
+                    file = try (cache ?? TranscodeCache.default).ensureAAC(track: c.track, kbps: k, mediaRoot: mediaRoot)
+                case .merge(let k):
+                    progress(SyncProgress(done: done, total: total, current: "Combining " + FileNaming.bookTitle(c.track)))
+                    file = try (cache ?? TranscodeCache.default).ensureMerged(tracks: members, kbps: k, mediaRoot: mediaRoot)
+                }
+                try fm.copyItem(at: file, to: tmp)
+                written = (try? fm.attributesOfItem(atPath: tmp.path)[.size] as? NSNumber)?.int64Value ?? c.track.fileSize
+                AppleDouble.remove(for: tmp)
+                if fm.fileExists(atPath: dest.path) { try fm.removeItem(at: dest) }
+                try fm.moveItem(at: tmp, to: dest)
+                AppleDouble.remove(for: dest)
+                manifest.tracks[String(c.track.id!)] = .init(path: c.path, sourceSize: members.reduce(0) { $0 + $1.fileSize },
+                                                              sourceModified: members.map(\.dateModified).max() ?? c.track.dateModified,
+                                                              deviceSize: written, variant: c.variant,
+                                                              members: members.count > 1 ? members.compactMap(\.id) : nil)
+                done += 1
+                if i % 20 == 19 { try manifest.write(volume: root) }
+                continue
+            }
             if let k = c.convertKbps {
                 progress(SyncProgress(done: done, total: total, current: "Converting " + c.track.title))
                 audio = try (cache ?? TranscodeCache.default).ensure(track: c.track, kbps: k, mediaRoot: mediaRoot)
@@ -572,7 +679,6 @@ public final class SyncEngine: @unchecked Sendable {
                 try out.write(to: tmp)
                 written = Int64(out.count)
             } else {
-                // M4B/M4A audiobooks are copied untouched (chapters intact)
                 try fm.copyItem(at: src, to: tmp)
                 written = (try? fm.attributesOfItem(atPath: tmp.path)[.size] as? NSNumber)?.int64Value ?? c.track.fileSize
             }
@@ -593,6 +699,52 @@ public final class SyncEngine: @unchecked Sendable {
             e.autofill = plan.autofillIds.contains(id) ? true : nil
             manifest.tracks[String(id)] = e
         }
+
+        // covers: a resized cover.jpg beside each book, only ever replacing files Glir wrote itself
+        var covers = Set(manifest.covers ?? [])
+        var wanted = Set<String>()
+        for cv in plan.covers {
+            let rel = cv.folder + "/cover.jpg"
+            let url = root.appendingPathComponent(rel)
+            let ownedByUs = covers.contains(rel)
+            if fm.fileExists(atPath: url.path) {
+                let mtime = (try? fm.attributesOfItem(atPath: url.path)[.modificationDate] as? Date) ?? Date()
+                if !ownedByUs { report.notes.append("Left the existing \(rel) alone."); continue }
+                wanted.insert(rel)
+                if cv.source.dateModified <= mtime { continue }
+            }
+            guard let art = ArtworkReader.artwork(mediaRoot.appendingPathComponent(cv.source.relativePath)),
+                  let jpg = ArtworkResizer.deviceJPEG(art, maxPixels: 600) else { continue }
+            try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let tmp = url.deletingLastPathComponent().appendingPathComponent(".glir-" + UUID().uuidString + ".tmp")
+            try jpg.write(to: tmp)
+            if fm.fileExists(atPath: url.path) { try fm.removeItem(at: url) }
+            try fm.moveItem(at: tmp, to: url)
+            AppleDouble.remove(for: url)
+            covers.insert(rel); wanted.insert(rel)
+        }
+        for rel in covers where !wanted.contains(rel) {
+            let u = root.appendingPathComponent(rel)
+            try? fm.removeItem(at: u)
+            touched.insert(u.deletingLastPathComponent())
+            covers.remove(rel)
+        }
+        manifest.covers = covers.isEmpty ? nil : covers.sorted()
+
+        // tidy up: junk files, then folders left empty
+        if plan.audiobookOptions.cleanJunk {
+            for folder in profile.managedFolders {
+                report.junkRemoved += JunkCleaner.clean(folder: root.appendingPathComponent(folder), dirs: &touched)
+            }
+        }
+        for d in touched {
+            let top = d.standardizedFileURL.path.hasPrefix(root.standardizedFileURL.path + "/")
+                ? String(d.standardizedFileURL.path.dropFirst(root.standardizedFileURL.path.count + 1)).split(separator: "/").first.map(String.init) : nil
+            guard let top, profile.managedFolders.contains(top) else { continue }
+            if !plan.audiobookOptions.cleanJunk { removeAppleDoubleOnly(d) }
+            JunkCleaner.pruneEmpty(from: d, stopAt: root.appendingPathComponent(top))
+        }
+        for c in plan.clashes { report.notes.append("\(c.0) was already on the device (not from Glir), so the new file is \(c.1).") }
 
         // 3. playlists
         progress(SyncProgress(done: done, total: total, current: "Writing playlists"))
@@ -632,6 +784,17 @@ public final class SyncEngine: @unchecked Sendable {
             if (n.hasPrefix(".glir-") || n.hasPrefix(".crate-") || n.hasPrefix("._.glir-") || n.hasPrefix("._.crate-")) && n.hasSuffix(".tmp") {
                 try? fm.removeItem(at: u)
             }
+        }
+    }
+
+    /// Without junk cleanup, a folder holding only macOS "._"/.DS_Store leftovers still counts as empty (as before).
+    private func removeAppleDoubleOnly(_ dir: URL) {
+        let fm = FileManager.default
+        var d = dir
+        while let c = try? fm.contentsOfDirectory(atPath: d.path), !c.isEmpty,
+              c.allSatisfy({ $0 == ".DS_Store" || $0.hasPrefix("._") }) {
+            for n in c { try? fm.removeItem(at: d.appendingPathComponent(n)) }
+            break
         }
     }
 

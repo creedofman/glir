@@ -177,6 +177,12 @@ public final class LibraryDatabase: @unchecked Sendable {
         }
         registerPodcastMigration(&m)
         registerGeniusMigration(&m)
+        m.registerMigration("v9-series") { db in
+            try db.alter(table: "track") { t in
+                t.add(column: "series", .text).notNull().defaults(to: "")
+                t.add(column: "seriesPart", .integer)
+            }
+        }
         return m
     }
 

@@ -214,6 +214,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         if env("GLIR_DEMO_ALBUMS") != nil { albumsTour(base); return }
         if env("GLIR_DEMO_MINI") != nil { miniTour(base); return }
         if env("GLIR_DEMO_M8") != nil { m8Tour(base); return }
+        if env("GLIR_DEMO_AB") != nil { audiobookTour(base); return }
         if env("GLIR_DEMO_M9") != nil { m9Tour(base); return }
         if env("GLIR_DEMO_M5") != nil { m5Tour(base); return }
         if env("GLIR_DEMO_PODCASTS") != nil { podcastTour(base); return }

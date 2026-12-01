@@ -22,6 +22,9 @@ public struct ID3Tag: Equatable {
     public var sortAlbum: String?
     public var sortComposer: String?
     public var grouping: String?
+    /// Audiobook series (TXXX `GLIR_SERIES` / `GLIR_SERIES_PART`, or MP4 Grouping "Series #N").
+    public var series: String?
+    public var seriesPart: Int?
     public var bpm: Int?
     public var lyrics: String?
     public var artwork: Data?
@@ -159,6 +162,13 @@ public enum ID3Reader {
             case "TSOA": tag.sortAlbum = text(data)
             case "TSOC": tag.sortComposer = text(data)
             case "TIT1": tag.grouping = text(data)
+            case "TXXX":
+                if let e = data.first {
+                    let (d, v) = splitTerminated(data[1...], encoding: e)
+                    let desc = decode(d, encoding: e).uppercased(), val = decode(v, encoding: e).trimmingCharacters(in: .whitespaces)
+                    if desc == "GLIR_SERIES", !val.isEmpty { tag.series = val }
+                    if desc == "GLIR_SERIES_PART" { tag.seriesPart = Int(val) }
+                }
             case "TBPM": tag.bpm = text(data).flatMap { Int($0.split(separator: ".").first ?? "") }
             case "USLT": if tag.lyrics == nil, let l = lyricsFrame(data) { tag.lyrics = l }
             case "COMM": if let c = commentFrame(data) { comments.append(c) }
@@ -329,6 +339,10 @@ public enum ID3Writer {
         var extra: [(String, Data)] = []
         if let (major, frames) = ID3Reader.rawFrames(url: url), major >= 3 {
             for (id, data) in frames where !managedFrames.contains(id) {
+                if id == "TXXX", data.count > 1 {
+                    let (d, _) = ID3Reader.splitTerminated(data[1...], encoding: data[0])
+                    if ["GLIR_SERIES", "GLIR_SERIES_PART"].contains(ID3Reader.decode(d, encoding: data[0]).uppercased()) { continue }
+                }
                 if id == "COMM", let c = ID3Reader.commentFrame(data), c.0.isEmpty { continue }   // the managed comment
                 if let f = convertToV23(id: id, data: data, from: major) { extra.append((id, f)) }
             }
@@ -396,6 +410,15 @@ public enum ID3Writer {
         add("TSOA", tag.sortAlbum); add("TSOC", tag.sortComposer)
         add("TIT1", tag.grouping)
         add("TBPM", tag.bpm.map(String.init))
+        func txxx(_ desc: String, _ value: String?) {
+            guard let v = value, !v.isEmpty else { return }
+            let ascii = isASCII(desc) && isASCII(v)
+            var d = Data([ascii ? 0 : 1]); d.append(reencodeString(desc, ascii)); d.append(ascii ? Data([0]) : Data([0, 0]))
+            d.append(reencodeString(v, ascii))
+            frames.append(frame("TXXX", d))
+        }
+        txxx("GLIR_SERIES", tag.series)
+        txxx("GLIR_SERIES_PART", tag.seriesPart.map(String.init))
         if let l = tag.lyrics, !l.isEmpty {
             var d = Data()
             if isASCII(l) {

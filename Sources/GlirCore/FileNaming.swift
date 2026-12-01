@@ -24,12 +24,39 @@ public enum FileNaming {
         return musicPath(for: t, ext: ext)
     }
 
-    /// `Author/Book/NN Chapter.ext`, or `Author - Book/NN Chapter.ext` when not nested.
-    public static func bookPath(for t: Track, ext: String = "mp3", nested: Bool = true) -> String {
-        let author = !t.albumArtist.isEmpty ? t.albumArtist : (!t.artist.isEmpty ? t.artist : "Unknown Author")
-        let book = !t.album.isEmpty ? t.album : (!t.title.isEmpty ? t.title : "Unknown Book")
-        let folder = nested ? "\(sanitize(author))/\(sanitize(book))" : sanitize("\(author) - \(book)", maxLength: 120)
-        return folder + "/" + fileName(for: t, ext: ext)
+    /// The book's title: album, else title.
+    public static func bookTitle(_ t: Track) -> String {
+        !t.album.isEmpty ? t.album : (!t.title.isEmpty ? t.title : "Unknown Book")
+    }
+    public static func bookAuthor(_ t: Track) -> String {
+        !t.albumArtist.isEmpty ? t.albumArtist : (!t.artist.isEmpty ? t.artist : "Unknown Author")
+    }
+    /// "2 - Title" for a numbered series volume, else the plain title.
+    public static func volumeName(_ t: Track) -> String {
+        let title = sanitize(bookTitle(t), maxLength: 100)
+        if !t.series.isEmpty, let n = t.seriesPart { return "\(n) - \(title)" }
+        return title
+    }
+
+    /// Book folder: `Author/Book`, `Author/Series/N - Title` (series), or `Author - Book` (not nested).
+    public static func bookFolder(for t: Track, nested: Bool = true) -> String {
+        let author = bookAuthor(t)
+        if !nested { return sanitize("\(author) - \(bookTitle(t))", maxLength: 120) }
+        if !t.series.isEmpty { return "\(sanitize(author))/\(sanitize(t.series))/\(volumeName(t))" }
+        return "\(sanitize(author))/\(sanitize(bookTitle(t)))"
+    }
+
+    /// A book held in one file: `Book.ext` / `N - Title.ext`. Otherwise `NN Part.ext`.
+    /// With `single` nil it is guessed from the track number (none, or 1 of 1, means one file).
+    public static func bookFile(for t: Track, ext: String, single: Bool? = nil) -> String {
+        let one = single ?? (t.trackNumber == nil || (t.trackNumber == 1 && t.trackCount == 1))
+        return one ? volumeName(t) + "." + ext : fileName(for: t, ext: ext)
+    }
+
+    /// `Author/Book/Book.ext` (single file), `Author/Book/NN Part.ext`, or the series layout
+    /// `Author/Series/N - Title/N - Title.ext`. `Author - Book/…` when not nested.
+    public static func bookPath(for t: Track, ext: String = "mp3", nested: Bool = true, single: Bool? = nil) -> String {
+        bookFolder(for: t, nested: nested) + "/" + bookFile(for: t, ext: ext, single: single)
     }
 
     static func musicPath(for t: Track, ext: String) -> String {

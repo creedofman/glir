@@ -48,7 +48,7 @@ final class AudiobookTests: XCTestCase {
 
     /// Books land in /Audiobooks (the only place the Y2 treats as audiobooks); M4B is copied byte-for-byte.
     func testSyncAudiobooks() throws {
-        let c1 = try book(1, chapter: 1), c2 = try book(2, chapter: 2)
+        let c1 = try book(1, chapter: 1, ext: "m4a"), c2 = try book(2, chapter: 2, ext: "m4a")
         let m4b = try book(3, chapter: 1, ext: "m4b", author: "Other Author", title: "Single File Book")
         var song = Track(relativePath: "Band/Album/01 Song.mp3"); song.id = 9; song.title = "Song"; song.artist = "Band"; song.album = "Album"; song.trackNumber = 1
         let su = media.appendingPathComponent(song.relativePath)
@@ -59,8 +59,9 @@ final class AudiobookTests: XCTestCase {
         func run(_ s: DeviceSettings) throws -> SyncPlan {
             let (desired, lists) = SyncPlanner.selection(library: lib, playlists: [], settings: s)
             let manifest = SyncManifest.read(volume: volume)
+            var opts = AudiobookOptions(); opts.combine = false; opts.cover = false
             let plan = SyncPlanner.plan(desired: desired, playlists: lists, manifest: manifest, profile: .innioasisY2,
-                                        volume: volume, nestedBooks: s.nestedBooks)
+                                        volume: volume, nestedBooks: s.nestedBooks, audiobooks: opts)
             try SyncEngine().run(plan, manifest: manifest, profile: .innioasisY2, volume: volume, mediaRoot: media, availableBytes: nil) { _ in }
             return plan
         }
@@ -68,11 +69,11 @@ final class AudiobookTests: XCTestCase {
         let plan = try run(s)
         XCTAssertEqual(plan.copies.count, 4)
         let fm = FileManager.default
-        XCTAssertTrue(fm.fileExists(atPath: volume.appendingPathComponent("Audiobooks/Jane Author/A Long Book/01 Chapter 1.mp3").path))
+        XCTAssertTrue(fm.fileExists(atPath: volume.appendingPathComponent("Audiobooks/Jane Author/A Long Book/01 Chapter 1.m4a").path))
         XCTAssertTrue(fm.fileExists(atPath: volume.appendingPathComponent("Music/Band/Album/01 Song.mp3").path))
-        let devM4B = volume.appendingPathComponent("Audiobooks/Other Author/Single File Book/01 Chapter 1.m4b")
-        XCTAssertEqual(try Data(contentsOf: devM4B), try Data(contentsOf: media.appendingPathComponent(m4b.relativePath)), "M4B copied untouched")
-        XCTAssertEqual(ID3Reader.read(url: volume.appendingPathComponent("Audiobooks/Jane Author/A Long Book/02 Chapter 2.mp3"))?.album, "A Long Book")
+        let devM4B = volume.appendingPathComponent("Audiobooks/Other Author/Single File Book/Single File Book.m4a")
+        XCTAssertEqual(try Data(contentsOf: devM4B), try Data(contentsOf: media.appendingPathComponent(m4b.relativePath)), "M4B (AAC) copied bit-for-bit, named .m4a")
+        XCTAssertTrue(fm.fileExists(atPath: volume.appendingPathComponent("Audiobooks/Jane Author/A Long Book/02 Chapter 2.m4a").path), "AAC M4A copied, named .m4a")
 
         // only one selected book; music untouched; the other book's folder is cleaned up
         s.audiobookScope = .selected

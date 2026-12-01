@@ -19,7 +19,7 @@
 - **Library:** brushed-metal window with a green "now playing" display and a sortable, striped track list. Includes search, ratings, play counts, checkboxes, and playlists you can reorder by dragging.
 - **Views (⌥⌘3 / ⌥⌘4 / ⌥⌘5):** a song list, an iTunes-style *Album List* (each album is a section with its cover beside its songs), or a *Grid* of covers. All three follow search and the selected playlist; covers are cached as thumbnails in `~/Music/Glir/Artwork Cache`.
 - **M4B chapters:** the chapter list (Nero `chpl` atom, or QuickTime chapter tracks via ffprobe) is read when an M4B/M4A plays. Next/Previous (buttons, MiniPlayer, Now Playing, media keys) skip chapters instead of files; Controls ▸ Next/Previous Chapter (⌥⌘→/←) and Chapters… (⌥⌘C) open a clickable list; the LCD shows the chapter title. The position is remembered by the audiobook bookmark.
-- **Audiobooks:** a separate *Audiobooks* library. Add them with File ▸ Add Audiobooks…, by dropping files on *Audiobooks*, or with *Mark as Audiobook*. M4B/M4A files are kept as they are (chapters intact); `.m4b` files and anything tagged *Audiobook* / *Spoken Word* are detected automatically. Playback remembers your place, and Controls ▸ Spoken Word Speed sets 0.75×–2× (audiobooks and podcasts).
+- **Audiobooks:** a separate *Audiobooks* library. Add them with File ▸ Add Audiobooks…, by dropping files on *Audiobooks*, or with *Mark as Audiobook*. M4B/M4A files are kept as they are (chapters intact); `.m4b` files, anything under a folder named `Audiobooks`, and anything tagged *Audiobook* / *Spoken Word* are detected automatically. Series and DRM handling, and how books are put on a player, are described under *Audiobooks on devices*. Playback remembers your place, and Controls ▸ Spoken Word Speed sets 0.75×–2× (audiobooks and podcasts).
 - **Podcasts:** a *Podcasts* page under LIBRARY. Subscribe… takes a feed address (`https://`, `feed://`, `itpc://`) or searches Apple's free podcast directory (lookup only). Per show: refresh every hour/day/week/manually (a background timer checks while Glir runs; conditional GET with ETag/Last-Modified, permanent redirects followed), download the newest N / all unplayed / manually, delete after played / a week after, episode order. Episodes download to `Media/Podcasts/<Show>/` and play as tracks that resume where you stopped and count as played at 95%; Play Next / Up Next work. Unplayed filter, OPML import/export. Device sync: all unplayed / selected shows / none, into a configurable folder (default `Podcasts`, may be nested such as `Audiobooks/Podcasts`); only unplayed downloaded episodes go on, played ones are removed at the next sync.
 - **Import:** drag in files or folders. Anything that isn't an MP3 (FLAC, AAC/M4A, WAV, AIFF, OGG, …) is converted with LAME (V0 by default). Files are copied into `~/Music/Glir/Media/Artist/Album/NN Title.mp3`.
 - **Get Info (⌘I):** edit one song or many at once (fields that differ show as "Mixed"). Tags are written into the file as ID3v2.3, the file is renamed to match, and other tag data (lyrics, ReplayGain, sort orders, …) is preserved.
@@ -67,7 +67,7 @@ The build is ad-hoc signed for running on your own Mac.
 | What | Where |
 |---|---|
 | Music files | `~/Music/Glir/Media/` |
-| Audiobooks | `~/Music/Glir/Media/Audiobooks/Author/Book/` |
+| Audiobooks | `~/Music/Glir/Media/Audiobooks/Author/Book/Book.ext` (series: `Author/Series/N - Title/N - Title.ext`) |
 | Podcast episodes | `~/Music/Glir/Media/Podcasts/Show/` |
 | Library database | `~/Music/Glir/Glir Library.sqlite` |
 | Per-device sync settings | `~/Music/Glir/Devices/<device-id>.json` |
@@ -79,9 +79,34 @@ Glir was briefly called *Crate*. On first launch it moves `~/Music/Crate` to `~/
 
 ## Innioasis Y2 profile
 `Music/<Artist>/<Album>/NN Title.mp3`, ID3v2.3 tags, embedded art shrunk to a 500 px baseline JPEG, and playlists at `Music/<Name>.m3u` (extended M3U with paths relative to `Music/`).
-Audiobooks go to `Audiobooks/<Author>/<Book>/NN Part.ext` (or `Audiobooks/<Author> - <Book>/`, chosen on the device page). Per [Innioasis's audiobook guide](https://www.innioasis.com/a/docs/y2/audiobook-app), the Y2's Audiobook app only treats files inside a top-level folder named exactly `Audiobooks` as books (resume and speed work only there). It doesn't play DRM-protected M4B/AAX, so Glir copies M4B/M4A untouched and re-tags MP3s like music.
+Audiobooks have their own layout and format rules, see [Audiobooks on devices](#audiobooks-on-devices).
 To support another player, add a `DeviceProfile` in `Sources/GlirCore/DeviceSync.swift`.
 `scripts/y2-testkit.sh` writes a test set (art sizes, tag versions, sorting, playlist path styles) for checking a new player.
+
+## Audiobooks on devices
+Per [Innioasis's audiobook guide](https://www.innioasis.com/a/docs/y2/audiobook-app), the Y2's Audiobook app only treats files inside a top-level folder named exactly `Audiobooks` as books (resume and speed work only there), and it can't read DRM-protected M4B/AAX.
+
+**Layout** (the same shape is used in the library):
+| Book | Device path |
+|---|---|
+| Single file | `Audiobooks/<Author>/<Book>/<Book>.m4a` |
+| Series volume | `Audiobooks/<Author>/<Series>/<N - Title>/<N - Title>.m4a` |
+| Several files, not combined | `Audiobooks/<Author>/<Book>/NN Part.m4a` |
+| Flat option (device page) | `Audiobooks/<Author> - <Book>/…` |
+
+A `cover.jpg` (JPEG, at most 600 px, made from the book's embedded art) is written beside each book; Glir owns it, so it goes when the book does. An existing `cover.jpg` that Glir didn't write is never replaced. Switch it off in Settings ▸ Audiobooks on devices.
+
+**Format:** device files are always M4A (AAC) with chapters. Non-protected AAC in an MP4 container (`.m4b`, `.m4a`, `.mp4`) is copied bit-for-bit and named `.m4a`. Everything else (MP3 parts, FLAC, OGG, WAV, AIFF, ALAC…) is converted with ffmpeg to AAC at 64, 96 or 128 kbps (Settings; 64 is mono), keeping tags, chapters and cover. Library originals are never changed; results are cached in the Sync Cache.
+
+**Combine multi-part books:** a book with two or more files becomes one M4A with one chapter per file (titled by the track title, or "Part N"). On by default (Settings), with a per-device override. The merged file is cached by track ids, modification times and settings.
+
+**DRM:** Audible AAX/AAXC, FairPlay M4P and M4B/M4A with DRM codecs (`drms`, `aavd`, `aax`…, found with ffprobe) are refused at import with a message listing the files, and are never copied to a device (the sync reports them).
+
+**Series:** *Series* and *Series Part* are Get Info fields (Details). They are stored in the library, in MP3 as `TXXX` `GLIR_SERIES` / `GLIR_SERIES_PART`, and in MP4 as Grouping `Series #N`. Untagged files are read from where they are: `…/Author/Book/file`, `…/Author/Series/N - Title/file`, or `N - Title` file names. `.m4a`/`.m4b`/`.mp3` anywhere under a folder called `Audiobooks` are added as audiobooks automatically.
+
+**Adopt Existing Audiobooks…** (device page): for a drive that already has books in `Audiobooks/`, Glir scans it read-only and matches the files to library books (series + part, title and author, or duration within 2 s). A summary lists matched and unmatched files; adopting records the matches in the device manifest by path and size, so they aren't copied again and are only removed if you later deselect the book. Unmatched files, covers and `.chapters.txt` files stay untouched.
+
+**Cleanup and safety:** each sync removes `.DS_Store`, `._*`, `Thumbs.db`, `desktop.ini` and Glir's own `.glir-*.tmp` / `.crate-*.tmp` files inside the managed folders, then folders left empty (checkbox *Clean up junk files* in Settings and per device). Glir never deletes or overwrites any other file it didn't write; if a wanted path is taken by one, the new file gets " 2" in its name and the sync says so.
 
 ## Project layout
 | Path | Contents |
@@ -94,7 +119,7 @@ To support another player, add a `DeviceProfile` in `Sources/GlirCore/DeviceSync
 
 ### Development harness
 `GLIR_LIBRARY_ROOT=/tmp/x` runs against a throwaway library. In that mode real devices are ignored, except one named with `GLIR_DEMO_DEVICE`.
-Other hooks: `GLIR_IMPORT`, `GLIR_PLAY`, `GLIR_SNAPSHOT`, `GLIR_DEMO_DIR`, `GLIR_DEMO_CD` (use with `scripts/make-fake-cd.sh`), `GLIR_DEMO_LOOKUP`, `GLIR_DEMO_INFO`, `GLIR_DEMO_ALBUMS` (album views + audiobooks; use with `scripts/make-demo-audiobooks.sh`), `GLIR_DEMO_PODCASTS=<feed url>` (podcast tour; use with `scripts/make-demo-podcast.sh`), `GLIR_DEMO_M9` (Genius tour; use with `scripts/make-genius-demo.sh`), `GLIR_DEMO_MINI` (MiniPlayer / Now Playing / visualizer snapshots), `GLIR_DEMO_SCRIPT=<file.applescript>` (runs a script against the instance itself, no Automation prompt). To test a throwaway copy without touching `build/Glir.app`: `GLIR_APP_OUT=/tmp/x/Glir.app GLIR_BUNDLE_ID=local.alex.glir.test scripts/build-app.sh release`.
+Other hooks: `GLIR_IMPORT`, `GLIR_PLAY`, `GLIR_SNAPSHOT`, `GLIR_DEMO_DIR`, `GLIR_DEMO_CD` (use with `scripts/make-fake-cd.sh`), `GLIR_DEMO_LOOKUP`, `GLIR_DEMO_INFO`, `GLIR_DEMO_ALBUMS` (album views + audiobooks; use with `scripts/make-demo-audiobooks.sh`), `GLIR_DEMO_PODCASTS=<feed url>` (podcast tour; use with `scripts/make-demo-podcast.sh`), `GLIR_DEMO_M9` (Genius tour; use with `scripts/make-genius-demo.sh`), `GLIR_DEMO_AB` (audiobook tour: adopt + sync; `GLIR_IMPORT` is a folder named `Audiobooks`), `GLIR_DEMO_MINI` (MiniPlayer / Now Playing / visualizer snapshots), `GLIR_DEMO_SCRIPT=<file.applescript>` (runs a script against the instance itself, no Automation prompt). To test a throwaway copy without touching `build/Glir.app`: `GLIR_APP_OUT=/tmp/x/Glir.app GLIR_BUNDLE_ID=local.alex.glir.test scripts/build-app.sh release`.
 
 ## AppleScript
 Glir ships a scripting dictionary (`Resources/Glir.sdef`, bundled by `scripts/build-app.sh`):

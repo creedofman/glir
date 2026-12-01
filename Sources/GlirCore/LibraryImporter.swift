@@ -101,6 +101,16 @@ public struct ImportProgress {
 public struct ImportResult {
     public var imported: [Track] = []
     public var failures: [(URL, String)] = []
+    /// Copy-protected files that were refused (also listed in `failures`).
+    public var protectedFiles: [URL] = []
+
+    /// One message listing the refused protected files, nil when there were none.
+    public var protectedMessage: String? {
+        guard !protectedFiles.isEmpty else { return nil }
+        let names = protectedFiles.prefix(15).map { "• " + $0.lastPathComponent }.joined(separator: "\n")
+        let more = protectedFiles.count > 15 ? "\n…and \(protectedFiles.count - 15) more" : ""
+        return "\(protectedFiles.count) copy-protected audiobook\(protectedFiles.count == 1 ? "" : "s") (DRM) can't be added; Glir never imports or syncs protected files:\n\(names)\(more)"
+    }
 }
 
 /// Copies audio into the library folder, converting non-MP3 files to MP3 (LAME V0 via ffmpeg),
@@ -109,6 +119,7 @@ public final class LibraryImporter: @unchecked Sendable {
     public static let audioExtensions: Set<String> = [
         "mp3", "m4a", "m4b", "aac", "flac", "wav", "aif", "aiff", "aifc", "caf",
         "ogg", "oga", "opus", "wma", "ape", "wv", "mp2",
+        "aax", "aaxc", "m4p",   // copy-protected: collected so they can be refused with a clear message
     ]
 
     let db: LibraryDatabase
@@ -153,6 +164,7 @@ public final class LibraryImporter: @unchecked Sendable {
             do {
                 result.imported.append(try await importOne(f, kind: kind))
             } catch {
+                if case ImportError.protected = error { result.protectedFiles.append(f) }
                 result.failures.append((f, error.localizedDescription))
             }
         }
@@ -166,8 +178,9 @@ public final class LibraryImporter: @unchecked Sendable {
 
     public static let audiobookPassthrough: Set<String> = ["mp3", "m4b", "m4a"]
 
-    static func looksLikeAudiobook(ext: String, genre: String?) -> Bool {
+    static func looksLikeAudiobook(ext: String, genre: String?, url: URL? = nil) -> Bool {
         if ext == "m4b" { return true }
+        if let url, AudiobookDetector.isUnderAudiobooksFolder(url) { return true }
         let g = (genre ?? "").lowercased()
         return g.contains("audiobook") || g.contains("audio book") || g == "spoken word" || g == "speech"
     }
@@ -178,6 +191,7 @@ public final class LibraryImporter: @unchecked Sendable {
         let fm = FileManager.default
         let ext = source.pathExtension.lowercased()
         let isMP3 = ext == "mp3"
+        if let why = DRMCheck.protection(url: source) { throw ImportError.protected(source.lastPathComponent, why) }
         var tag: ID3Tag
         var workFile = source
         var tempDir: URL?
@@ -189,7 +203,7 @@ public final class LibraryImporter: @unchecked Sendable {
         switch kind {
         case .music: audiobook = false
         case .audiobook: audiobook = true
-        case .auto: audiobook = Self.looksLikeAudiobook(ext: ext, genre: quickGenre)
+        case .auto: audiobook = Self.looksLikeAudiobook(ext: ext, genre: quickGenre, url: source)
         }
 
         if audiobook && !isMP3 && !forceConvert && Self.audiobookPassthrough.contains(ext) {
@@ -229,6 +243,7 @@ public final class LibraryImporter: @unchecked Sendable {
         track.title = source.deletingPathExtension().lastPathComponent
         track.apply(tag)
         track.mediaKind = audiobook ? MediaKind.audiobook : MediaKind.music
+        if audiobook { PathInference.fill(&track, from: source, tagHadTitle: !(tag.title ?? "").isEmpty) }
         let outExt = workFile.pathExtension.lowercased().isEmpty ? "mp3" : workFile.pathExtension.lowercased()
         if workFile == source && !isMP3 {   // passthrough M4B/M4A
             track.hasArtwork = ArtworkReader.artwork(source) != nil
@@ -285,6 +300,9 @@ public final class LibraryImporter: @unchecked Sendable {
         tag.genre = get("genre").map(Genres.resolve)
         tag.composer = get("composer")
         tag.comment = get("comment", "description")
+        if let g = get("grouping") {
+            if let (name, n) = MP4Series.parse(g) { tag.series = name; tag.seriesPart = n } else { tag.grouping = g }
+        }
         tag.year = get("date", "year", "originaldate").flatMap { Int($0.prefix(4)) }
         let tr = ID3Reader.numberPair(get("track", "tracknumber"))
         tag.trackNumber = tr.0

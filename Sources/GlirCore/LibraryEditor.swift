@@ -26,6 +26,8 @@ public struct TrackEdit {
     public var grouping: String?
     public var bpm: Int??
     public var lyrics: String?
+    public var series: String?
+    public var seriesPart: Int??
     public var rating: Int?
     public var enabled: Bool?
     // Library-only playback options (never touch the file).
@@ -47,7 +49,7 @@ public struct TrackEdit {
             || comment != nil || year != nil || trackNumber != nil || trackCount != nil || discNumber != nil
             || discCount != nil || compilation != nil || artwork != .keep || mediaKind != nil
             || sortTitle != nil || sortArtist != nil || sortAlbumArtist != nil || sortAlbum != nil
-            || sortComposer != nil || grouping != nil || bpm != nil || lyrics != nil
+            || sortComposer != nil || grouping != nil || bpm != nil || lyrics != nil || series != nil || seriesPart != nil
     }
 
     public var isEmpty: Bool {
@@ -80,6 +82,8 @@ public struct TrackEdit {
         if grouping != nil { e.grouping = o.grouping }
         if bpm != nil { e.bpm = .some(o.bpm) }
         if lyrics != nil { e.lyrics = o.lyrics }
+        if series != nil { e.series = o.series }
+        if seriesPart != nil { e.seriesPart = .some(o.seriesPart) }
         if rating != nil { e.rating = o.rating }
         if enabled != nil { e.enabled = o.enabled }
         if volumeAdjustment != nil { e.volumeAdjustment = o.volumeAdjustment }
@@ -115,6 +119,8 @@ public struct TrackEdit {
         if let v = grouping { t.grouping = v }
         if let v = bpm { t.bpm = v }
         if let v = lyrics { t.lyrics = v }
+        if let v = series { t.series = v }
+        if let v = seriesPart { t.seriesPart = v }
         if let v = rating { t.rating = v }
         if let v = enabled { t.enabled = v }
         if let v = mediaKind { t.mediaKind = v }
@@ -252,7 +258,7 @@ public enum MP4Tagger {
                  "-metadata", "disc=\(pair(t.discNumber, t.discCount))",
                  "-metadata", "sort_name=\(t.sortTitle)", "-metadata", "sort_artist=\(t.sortArtist)",
                  "-metadata", "sort_album_artist=\(t.sortAlbumArtist)", "-metadata", "sort_album=\(t.sortAlbum)",
-                 "-metadata", "sort_composer=\(t.sortComposer)", "-metadata", "grouping=\(t.grouping)",
+                 "-metadata", "sort_composer=\(t.sortComposer)", "-metadata", "grouping=\(MP4Series.grouping(for: t))",
                  "-metadata", "tmpo=\(t.bpm.map(String.init) ?? "")", "-metadata", "lyrics=\(t.lyrics)",
                  out.path]
         let r = try ExternalTools.run(ffmpeg, args)

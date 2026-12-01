@@ -43,6 +43,8 @@ final class DeviceManager: NSObject {
     private struct Queued { var automatic: Bool; var fill: AutofillMode? }
     private var queued: [String: Queued] = [:]
     private(set) var lastError: String?
+    /// Things worth telling the user after a sync (renamed clashes, protected files left off, junk removed).
+    private(set) var lastNotes: [String] = []
     let transcodeCache = TranscodeCache.default
 
     init(store: LibraryStore) {
@@ -164,7 +166,8 @@ final class DeviceManager: NSObject {
         let kbps = d.settings.convertKbps
         func make(_ tracks: [Track], _ fillIds: Set<Int64>) -> SyncPlan {
             SyncPlanner.plan(desired: tracks, playlists: lists, manifest: d.manifest, profile: d.profile, volume: d.volume,
-                             nestedBooks: d.settings.nestedBooks, convertKbps: kbps, autofillIds: fillIds, cache: transcodeCache)
+                             nestedBooks: d.settings.nestedBooks, convertKbps: kbps, autofillIds: fillIds, cache: transcodeCache,
+                             audiobooks: AudiobookOptions.resolved(for: d.settings), mediaRoot: LibraryPaths.media)
         }
         let existing = d.manifest.autofilledIds
         if fill == .keep && existing.isEmpty { return make(desired, []) }
@@ -244,6 +247,7 @@ final class DeviceManager: NSObject {
         let manifest = d.manifest, profile = d.profile, free = d.freeBytes, name = d.displayName
         let libraryID = LibraryPaths.libraryID
         let cache = transcodeCache
+        let planProtected = plan.protected.map { $0.0.title + " (" + $0.1 + ")" }
         postProgress(done: 0, total: 1, name: "Preparing", device: name)
         Task.detached {
             var errorText: String?
@@ -257,7 +261,8 @@ final class DeviceManager: NSObject {
             } catch {
                 errorText = error.localizedDescription
             }
-            await MainActor.run { self.finishSync(volume, error: errorText) }
+            let report = engine.report
+            await MainActor.run { self.finishSync(volume, error: errorText, protected: planProtected + report.protectedFiles, notes: report.notes, junk: report.junkRemoved) }
         }
     }
 
@@ -286,10 +291,17 @@ final class DeviceManager: NSObject {
         if !r.updates.isEmpty { store.reloadTracks() }
     }
 
-    private func finishSync(_ volume: URL, error: String?) {
+    private func finishSync(_ volume: URL, error: String?, protected: [String] = [], notes: [String] = [], junk: Int = 0) {
         syncingVolume = nil
         engine = nil
         lastError = error
+        lastNotes = notes + (junk > 0 ? ["Removed \(junk) junk file\(junk == 1 ? "" : "s") (.DS_Store and the like)."] : [])
+        if !protected.isEmpty {
+            let a = NSAlert()
+            a.messageText = "\(protected.count) protected audiobook\(protected.count == 1 ? " wasn't" : "s weren't") copied"
+            a.informativeText = "These files are copy-protected (DRM) and the player can't read them, so Glir left them off the device:\n\n" + protected.prefix(12).joined(separator: "\n") + (protected.count > 12 ? "\n…and \(protected.count - 12) more" : "")
+            a.runModal()
+        }
         queue.finishCurrent(error: error)
         if error == nil {
             updateSettings(volume) { $0.lastSync = Date() }
@@ -304,6 +316,29 @@ final class DeviceManager: NSObject {
             a.runModal()
         }
         startNextIfIdle()
+    }
+
+    // MARK: Adopt existing audiobooks
+
+    /// Scans the device's audiobook folder (read-only) and matches what is there to library books.
+    func scanForAdoption(_ volume: URL) async -> AdoptResult? {
+        guard let d = device(at: volume), d.isSetUp else { return nil }
+        let library = store.tracks, profile = d.profile, manifest = d.manifest
+        return await Task.detached {
+            let files = AdoptScanner.scan(volume: volume, profile: profile, manifest: manifest, duration: AdoptScanner.probeDuration)
+            return AdoptScanner.match(files: files, library: library, claimed: Set(manifest.tracks.keys.compactMap { Int64($0) }))
+        }.value
+    }
+
+    /// Records the matches in the device manifest as Glir's own; nothing on the device itself is changed.
+    func adopt(_ result: AdoptResult, on volume: URL) {
+        var m = SyncManifest.read(volume: volume)
+        if m.libraryId == nil { m.libraryId = LibraryPaths.libraryID }
+        AdoptScanner.commit(result, into: &m)
+        do { try m.write(volume: volume) } catch {
+            let a = NSAlert(error: error); a.messageText = "Couldn't record the adopted audiobooks"; a.runModal()
+        }
+        rescan()
     }
 
     /// Cancels the running sync and drops anything still waiting.

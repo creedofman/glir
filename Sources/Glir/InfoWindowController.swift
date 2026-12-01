@@ -141,6 +141,8 @@ final class InfoWindowController: NSWindowController, NSTextFieldDelegate, NSCom
             [label("Album"), field("album")],
             [label("Composer"), field("composer")],
             [label("Grouping"), field("grouping")],
+            [label("Series"), field("series")],
+            [label("Series Part"), field("seriesPart", width: 60)],
             [label("Genre"), genre],
             [label("Year"), field("year", width: 60)],
             [label("Track"), trackRow],
@@ -153,8 +155,8 @@ final class InfoWindowController: NSWindowController, NSTextFieldDelegate, NSCom
             [NSGridCell.emptyContentView, compilation],
             [NSGridCell.emptyContentView, checked],
         ]))
-        albumRatingRow = details.row(at: 14)
-        for k in ["title", "artist", "albumArtist", "album", "composer", "grouping", "comment"] {
+        albumRatingRow = details.row(at: 16)
+        for k in ["title", "artist", "albumArtist", "album", "composer", "grouping", "series", "comment"] {
             fields[k]!.widthAnchor.constraint(greaterThanOrEqualToConstant: 380).isActive = true
         }
         genre.widthAnchor.constraint(equalToConstant: 220).isActive = true
@@ -343,6 +345,8 @@ final class InfoWindowController: NSWindowController, NSTextFieldDelegate, NSCom
         set("album", common(\.album))
         set("composer", common(\.composer))
         set("grouping", common(\.grouping))
+        set("series", common(\.series))
+        set("seriesPart", num(common(\.seriesPart)))
         set("comment", common(\.comment))
         set("year", num(common(\.year)))
         set("bpm", num(common(\.bpm)))
@@ -551,6 +555,8 @@ final class InfoWindowController: NSWindowController, NSTextFieldDelegate, NSCom
         e.album = text("album")
         e.composer = text("composer")
         e.grouping = text("grouping")
+        e.series = text("series")
+        e.seriesPart = number("seriesPart")
         e.comment = text("comment")
         e.sortTitle = text("sortTitle")
         e.sortArtist = text("sortArtist")

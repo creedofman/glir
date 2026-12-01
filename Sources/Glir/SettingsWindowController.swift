@@ -16,6 +16,10 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
     private let writeXML = NSButton(checkboxWithTitle: "Keep an iTunes-compatible library file up to date", target: nil, action: nil)
     private let songNotes = NSButton(checkboxWithTitle: "Show a notification with the cover when the song changes", target: nil, action: nil)
     private let menuBar = NSButton(checkboxWithTitle: "Show Glir in the menu bar", target: nil, action: nil)
+    private let abKbps = NSPopUpButton()
+    private let abCombine = NSButton(checkboxWithTitle: "Combine multi-part books into one file (per-device override on the device page)", target: nil, action: nil)
+    private let abCover = NSButton(checkboxWithTitle: "Write a cover.jpg beside each audiobook on the device", target: nil, action: nil)
+    private let abJunk = NSButton(checkboxWithTitle: "Clean up junk files (.DS_Store etc.) on sync", target: nil, action: nil)
     private let notifyStatus = NSTextField(wrappingLabelWithString: "")
     private let toolStatus = NSTextField(wrappingLabelWithString: "")
 
@@ -24,7 +28,7 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
 
     init(store: LibraryStore) {
         self.store = store
-        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 800),
+        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 960),
                          styleMask: [.titled, .closable], backing: .buffered, defer: false)
         w.title = "Glir Settings"
         w.appearance = NSAppearance(named: .aqua)
@@ -58,6 +62,9 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         crossfade.action = #selector(save)
         soundCheck.target = self
         soundCheck.action = #selector(save)
+        abKbps.addItems(withTitles: AudiobookOptions.kbpsChoices.map { "\($0) kbps AAC\($0 <= 64 ? " (mono)" : "")" })
+        for c in [abCombine, abCover, abJunk] { c.target = self; c.action = #selector(saveAudiobooks) }
+        abKbps.target = self; abKbps.action = #selector(saveAudiobooks)
         eject.target = self
         eject.action = #selector(save)
         secure.target = self; secure.action = #selector(save)
@@ -104,11 +111,17 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
             [NSGridCell.emptyContentView, note("Songs dropped in \(LibraryPaths.autoAddFolder.path) are added and removed from the folder. Anything that can't be added is moved to its “Not Added” folder.")],
             [NSGridCell.emptyContentView, writeXML],
             [NSGridCell.emptyContentView, note("Writes “Glir Library.xml” (songs and playlists) in your Glir folder, a few seconds after each change, for apps that read iTunes libraries.")],
+            [heading("Audiobooks on devices"), NSGridCell.emptyContentView],
+            [NSTextField(labelWithString: "Convert to:"), abKbps],
+            [NSGridCell.emptyContentView, abCombine],
+            [NSGridCell.emptyContentView, abCover],
+            [NSGridCell.emptyContentView, abJunk],
+            [NSGridCell.emptyContentView, note("Audiobooks always go on a device as M4A with chapters. AAC in M4B/M4A is copied as it is; MP3, FLAC and the rest are converted at this rate (kept in the Sync Cache). Copy-protected (DRM) books are never imported or synced.")],
         ])
         grid.rowSpacing = 8
         grid.column(at: 0).xPlacement = .trailing
-        for r in [0, 3, 9, 13, 18, 23] { grid.row(at: r).topPadding = r == 0 ? 0 : 10; grid.cell(atColumnIndex: 0, rowIndex: r).xPlacement = .leading }
-        for r in [2, 7, 11, 15, 17, 20, 22, 25, 27] { grid.cell(atColumnIndex: 1, rowIndex: r).contentView?.widthAnchor.constraint(equalToConstant: 360).isActive = true }
+        for r in [0, 3, 9, 13, 18, 23, 28] { grid.row(at: r).topPadding = r == 0 ? 0 : 10; grid.cell(atColumnIndex: 0, rowIndex: r).xPlacement = .leading }
+        for r in [2, 7, 11, 15, 17, 20, 22, 25, 27, 33] { grid.cell(atColumnIndex: 1, rowIndex: r).contentView?.widthAnchor.constraint(equalToConstant: 360).isActive = true }
         grid.translatesAutoresizingMaskIntoConstraints = false
         let root = NSView()
         root.addSubview(grid)
@@ -142,6 +155,11 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         writeXML.state = Prefs.writeLibraryXML ? .on : .off
         songNotes.state = Prefs.songNotifications ? .on : .off
         menuBar.state = Prefs.menuBarItem ? .on : .off
+        let ab = AudiobookOptions.defaults
+        abKbps.selectItem(at: AudiobookOptions.kbpsChoices.firstIndex(of: ab.kbps) ?? 0)
+        abCombine.state = ab.combine ? .on : .off
+        abCover.state = ab.cover ? .on : .off
+        abJunk.state = ab.cleanJunk ? .on : .off
         notifyStatus.stringValue = ""
         let fp = Fingerprinter.fpcalc
         toolStatus.stringValue = fp == nil ? "⚠️ fpcalc (Chromaprint) not found — identifying by sound is unavailable."
@@ -173,6 +191,14 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
             Prefs.soundCheck = soundCheck.state == .on
             NotificationCenter.default.post(name: .soundSettingsChanged, object: nil)
         }
+    }
+
+    @objc private func saveAudiobooks() {
+        let d = UserDefaults.standard
+        d.set(AudiobookOptions.kbpsChoices[max(0, abKbps.indexOfSelectedItem)], forKey: "audiobookKbps")
+        d.set(abCombine.state == .on, forKey: "audiobookCombine")
+        d.set(abCover.state == .on, forKey: "audiobookCover")
+        d.set(abJunk.state == .on, forKey: "cleanJunk")
     }
 
     @objc private func notesToggled() {
