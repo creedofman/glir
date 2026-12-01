@@ -2,7 +2,7 @@ import AppKit
 import GlirCore
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     var store: LibraryStore!
     var player: PlayerController!
     var devices: DeviceManager!
@@ -10,6 +10,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var mainWindow: MainWindowController!
     private var scanner: LoudnessScanner!
     private var outputMenu: OutputMenuDelegate!
+    private var xmlUpdater: LibraryXMLUpdater!
+    private var autoAdd: AutoAddWatcher!
 
     /// Carries settings over from when the app was called Crate (bundle id local.alex.crate).
     private func migrateDefaults() {
@@ -23,6 +25,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         migrateDefaults()
+        // Holding Option at launch chooses another library (not while testing with GLIR_LIBRARY_ROOT).
+        if !LibraryPaths.isTestMode, NSEvent.modifierFlags.contains(.option) { Housekeeping.chooseLibraryAtLaunch() }
         log("launch; library root = \(LibraryPaths.root.path)")
         NSApp.appearance = NSAppearance(named: .aqua)
         do {
@@ -55,6 +59,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         outputMenu = OutputMenuDelegate(player: player)
         buildMenu()
         mainWindow.showWindow(nil)
+        xmlUpdater = LibraryXMLUpdater(store: store)
+        mainWindow.housekeeping.xmlUpdater = xmlUpdater
+        xmlUpdater.start()
+        autoAdd = AutoAddWatcher(store: store)
+        autoAdd.apply()
+        NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.store.refreshMissing() }
+        }
         DispatchQueue.main.asyncAfter(deadline: .now() + 5) { MainActor.assumeIsolated { self.scanner.scan() } }
         NSApp.activate(ignoringOtherApps: true)
         runDebugHooks()
@@ -117,6 +129,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if env("GLIR_DEMO_PLAYBACK") != nil { playbackTour(base); return }
         if env("GLIR_DEMO_SOUND") != nil { soundTour(base); return }
         if env("GLIR_DEMO_ORG") != nil { orgTour(base); return }
+        if env("GLIR_DEMO_HOUSE") != nil { houseTour(base); return }
         later(1.2) { shot("1-importing.png") }
         var token: NSObjectProtocol?
         token = NotificationCenter.default.addObserver(forName: .importFinished, object: nil, queue: .main) { [weak self] _ in
@@ -299,6 +312,197 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func env(_ k: String) -> String? { ProcessInfo.processInfo.environment[k] }
+
+    /// Library housekeeping (M3): GLIR_IMPORT=<music> GLIR_DEMO_HOUSE=1 GLIR_DEMO_DIR=<out> GLIR_LIBRARY_ROOT=/tmp/x
+    /// Makes duplicates and missing files, snapshots them, and checks undo, watch folder, XML, playlists and backup (see the log).
+    private func houseTour(_ base: URL) {
+        func later(_ s: Double, _ f: @escaping @MainActor () -> Void) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + s) { MainActor.assumeIsolated { f() } }
+        }
+        func shot(_ n: String) { snapshotWindow(to: base.appendingPathComponent(n)) }
+        func check(_ name: String, _ ok: Bool, _ extra: String = "") { log("CHECK \(ok ? "PASS" : "FAIL") \(name) \(extra)") }
+        let w = mainWindow!, st = store!, fm = FileManager.default
+        var token: NSObjectProtocol?
+        token = NotificationCenter.default.addObserver(forName: .importFinished, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated {
+                if let token { NotificationCenter.default.removeObserver(token) }
+                let media = LibraryPaths.media
+                // 1. duplicates: a better and a worse copy of one song, and a same-name song on another album
+                let src = st.tracks.filter { $0.album == "Harbor Lights" }.sorted { ($0.trackNumber ?? 0) < ($1.trackNumber ?? 0) }
+                let a = src[0], b = src[1]
+                @MainActor func dup(_ t: Track, rel: String, bitrate: Int, album: String? = nil, art: Bool? = nil) {
+                    let dest = media.appendingPathComponent(rel)
+                    try? fm.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    try? fm.copyItem(at: st.url(for: t), to: dest)
+                    var c = t; c.id = nil; c.relativePath = rel; c.bitrate = bitrate
+                    c.fileSize = Int64(Double(t.fileSize) * Double(bitrate) / Double(max(t.bitrate, 1)))
+                    if let album { c.album = album }
+                    if let art { c.hasArtwork = art }
+                    _ = try? st.db.insert(c)
+                }
+                dup(a, rel: "Copies/\(a.title) (copy).mp3", bitrate: 320)
+                dup(a, rel: "Copies/\(a.title) (old rip).mp3", bitrate: 96, art: false)
+                dup(b, rel: "Copies/\(b.title) (single).mp3", bitrate: 192, album: "Singles")
+                // 2. missing files: a moved album folder (6 songs) and one deleted file
+                let moved = media.appendingPathComponent("Marisol Vega")
+                let movedTo = media.appendingPathComponent("Moved Away/Marisol Vega")
+                try? fm.createDirectory(at: movedTo.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try? fm.moveItem(at: moved, to: movedTo)
+                if let gone = st.tracks.first(where: { $0.album == "Slow Thaw" }) { try? fm.removeItem(at: st.url(for: gone)) }
+                st.reloadTracks()
+                later(1.5) {
+                    check("missing detected", st.missingIds.count == 7, "count=\(st.missingIds.count)")
+                    w.trackList.table.scrollRowToVisible(0)
+                    shot("60-missing-marks.png")
+                    // Locate one Marisol song → the other five are fixed automatically
+                    let m = st.missingTracks.first { $0.artist == "Marisol Vega" }!
+                    let located = movedTo.appendingPathComponent(m.relativePath.split(separator: "/").dropFirst().joined(separator: "/"))
+                    let fixes = MissingFiles.fixes(locating: m, at: located, among: st.missingTracks, mediaRoot: media)
+                    st.applyPathFixes(fixes)
+                    later(1.5) {
+                        check("locate fixes siblings", fixes.count == 6 && st.missingIds.count == 1, "fixes=\(fixes.count) missing=\(st.missingIds.count)")
+                        shot("61-after-locate.png")
+                        w.presentDuplicates(exact: false)
+                        later(1) {
+                            shot("62-duplicates.png")
+                            check("duplicate groups", w.duplicatesView.groups.count == 2, "groups=\(w.duplicatesView.groups.count)")
+                            w.presentDuplicates(exact: true)
+                            later(1) {
+                                shot("63-duplicates-exact.png")
+                                check("exact groups", w.duplicatesView.groups.count == 1, "groups=\(w.duplicatesView.groups.count)")
+                                w.presentDuplicates(exact: false)
+                                let extras = w.duplicatesView.extrasToRemove(limitedTo: [])
+                                let before = st.tracks.count
+                                st.remove(ids: extras.compactMap(\.id), moveFilesToTrash: false)
+                                later(1) {
+                                    check("extras removed keeping best", st.tracks.count == before - 3 && w.duplicatesView.groups.isEmpty, "tracks=\(st.tracks.count)")
+                                    shot("64-duplicates-removed.png")
+                                    st.undoManager.undo()
+                                    later(1) {
+                                        check("undo remove restores", st.tracks.count == before && w.duplicatesView.groups.count == 2, "tracks=\(st.tracks.count)")
+                                        shot("65-duplicates-undone.png")
+                                        w.duplicatesView.onDone?()
+                                        self.houseTour2(base, later: later, check: { check($0, $1, $2) }, shot: shot)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func houseTour2(_ base: URL, later: @escaping (Double, @escaping @MainActor () -> Void) -> Void,
+                            check checkFn: @escaping (String, Bool, String) -> Void, shot: @escaping (String) -> Void) {
+        func check(_ n: String, _ ok: Bool, _ e: String = "") { checkFn(n, ok, e) }
+        let st = store!, fm = FileManager.default, w = mainWindow!
+        // Undo: tag edit, playlists
+        let t0 = st.tracks.first { $0.artist == "Northbound Static" }!
+        var e = TrackEdit(); e.title = "Renamed By Test"; e.rating = 100
+        st.applyEdit(e, to: [t0])
+        later(1.5) {
+            check("edit applied", st.tracksById[t0.id!]?.title == "Renamed By Test")
+            check("undo menu title", st.undoManager.undoMenuItemTitle == "Undo Edit Info", st.undoManager.undoMenuItemTitle)
+            st.undoManager.undo()
+            later(1.5) {
+                let u = st.tracksById[t0.id!]!
+                check("undo tag edit restores title/rating", u.title == t0.title && u.rating == t0.rating, "\(u.title) \(u.rating)")
+                check("undo wrote file tag back", ID3Reader.read(url: st.url(for: u))?.title == t0.title)
+                st.undoManager.redo()
+                later(1.5) {
+                    check("redo tag edit", st.tracksById[t0.id!]?.title == "Renamed By Test")
+                    st.undoManager.undo()
+                    later(1.5) {
+                        let p = st.createPlaylist(name: "Undo Test", trackIds: Array(st.tracks.prefix(4).compactMap(\.id)))!
+                        later(0.5) {
+                          st.renamePlaylist(p.id!, to: "Renamed List")
+                          later(0.5) {
+                            st.undoManager.undo(); later(0.5) {
+                                check("undo rename playlist", st.playlist(p.id!)?.name == "Undo Test", "name=\(st.playlist(p.id!)?.name ?? "nil") undoTitle=\(st.undoManager.undoMenuItemTitle) redoTitle=\(st.undoManager.redoMenuItemTitle) all=\(st.playlists.map(\.name))")
+                                st.setTracks(Array(st.trackIds(inPlaylist: p.id!).prefix(2)), inPlaylist: p.id!, actionName: "Remove from Playlist")
+                                later(0.5) {
+                                    st.undoManager.undo(); later(0.5) {
+                                        check("undo playlist remove", st.trackIds(inPlaylist: p.id!).count == 4, "n=\(st.trackIds(inPlaylist: p.id!).count)")
+                                        st.deletePlaylist(p.id!)
+                                        later(0.5) {
+                                            check("playlist deleted", st.playlist(p.id!) == nil)
+                                            st.undoManager.undo(); later(0.5) {
+                                                check("undo delete playlist", st.playlist(p.id!) != nil && st.trackIds(inPlaylist: p.id!).count == 4)
+                                                // delete + trash: file returns from Trash
+                                                let victim = st.tracks.first { $0.artist == "Northbound Static" }!
+                                                let vurl = st.url(for: victim)
+                                                st.remove(ids: [victim.id!], moveFilesToTrash: true)
+                                                later(0.5) {
+                                                    check("trashed", !fm.fileExists(atPath: vurl.path) && st.tracksById[victim.id!] == nil)
+                                                    st.undoManager.undo(); later(0.8) {
+                                                        check("undo trash restores file and row", fm.fileExists(atPath: vurl.path) && st.tracksById[victim.id!] != nil)
+                                                        self.houseTour3(base, p.id!, later: later, check: checkFn, shot: shot)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                          }
+                        }
+                    }
+                }
+            }
+        }
+        _ = w
+    }
+
+    private func houseTour3(_ base: URL, _ pid: Int64, later: @escaping (Double, @escaping @MainActor () -> Void) -> Void,
+                            check checkFn: @escaping (String, Bool, String) -> Void, shot: @escaping (String) -> Void) {
+        func check(_ n: String, _ ok: Bool, _ e: String = "") { checkFn(n, ok, e) }
+        let st = store!, fm = FileManager.default, w = mainWindow!
+        // Playlist export / import round trip through every format
+        let ids = st.trackIds(inPlaylist: pid)
+        let tracks = ids.compactMap { st.tracksById[$0] }
+        var imported = 0
+        for f in PlaylistFormat.allCases {
+            let url = base.appendingPathComponent("export-\(f.rawValue).\(f.fileExtension)")
+            try? PlaylistWriter.data(f, name: "Undo Test", tracks: tracks, mediaRoot: LibraryPaths.media).write(to: url)
+            let parsed = PlaylistParser.parse(data: (try? Data(contentsOf: url)) ?? Data(), ext: f.fileExtension, name: "x", baseURL: url.deletingLastPathComponent())
+            let m = PlaylistMatcher.match(parsed.first?.entries ?? [], library: st.tracks, mediaRoot: LibraryPaths.media)
+            if m.matched == ids { imported += 1 }
+        }
+        check("playlist formats round-trip", imported == PlaylistFormat.allCases.count, "\(imported)/\(PlaylistFormat.allCases.count)")
+        w.housekeeping.importPlaylists(from: [base.appendingPathComponent("export-m3u8.m3u8")])
+        check("import playlist creates list", st.playlists.contains { $0.name.hasPrefix("export-m3u8") && st.trackIds(inPlaylist: $0.id!).count == ids.count })
+        // Library XML (debounced) and manual export
+        later((Double(ProcessInfo.processInfo.environment["GLIR_XML_DELAY"] ?? "") ?? 5) + 2.5) {
+            let x = LibraryPaths.libraryXML
+            let plist = (try? PropertyListSerialization.propertyList(from: (try? Data(contentsOf: x)) ?? Data(), options: [], format: nil)) as? [String: Any]
+            check("library xml written", ((plist?["Tracks"] as? [String: Any])?.count ?? 0) == st.tracks.count, "tracks=\((plist?["Tracks"] as? [String: Any])?.count ?? -1) playlists=\((plist?["Playlists"] as? [Any])?.count ?? -1)")
+            // Watch folder: one good file, one bad
+            let watch = LibraryPaths.autoAddFolder
+            let any = st.tracks.first { $0.artist == "Juniper & Ash" && !(st.missingIds.contains($0.id!)) }!
+            let n0 = st.tracks.count
+            try? fm.copyItem(at: st.url(for: any), to: watch.appendingPathComponent("dropped song.mp3"))
+            try? Data("nope".utf8).write(to: watch.appendingPathComponent("readme.txt"))
+            later(9) {
+                check("watch folder imported", st.tracks.count == n0 + 1 && !fm.fileExists(atPath: watch.appendingPathComponent("dropped song.mp3").path), "tracks \(n0)->\(st.tracks.count)")
+                check("watch folder quarantined bad file", fm.fileExists(atPath: watch.appendingPathComponent("Not Added/readme.txt").path))
+                // Backup + restore
+                let zip = base.appendingPathComponent("backup.zip")
+                w.housekeeping.backup(to: zip) { err in
+                    check("backup written", err == nil && fm.fileExists(atPath: zip.path), "\(err.map { "\($0)" } ?? "")")
+                    let count = st.tracks.count
+                    let victim = st.tracks.last!
+                    st.remove(ids: [victim.id!], moveFilesToTrash: false)
+                    later(0.5) {
+                        w.housekeeping.restore(from: zip) { err in
+                            check("restore", err == nil && st.tracks.count == count, "tracks=\(st.tracks.count) \(err.map { "\($0)" } ?? "")")
+                            log("house tour done")
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     /// Library organisation (M2b): GLIR_IMPORT=<music> GLIR_DEMO_ORG=1 GLIR_DEMO_DIR=<out>
     private func orgTour(_ base: URL) {
@@ -613,6 +817,48 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: Menu
 
+    // MARK: Undo / Redo
+
+    /// A text field being edited undoes its own typing; otherwise Undo goes to the library's undo manager.
+    private func fieldEditor() -> NSTextView? {
+        guard let tv = NSApp.keyWindow?.firstResponder as? NSTextView, tv.isFieldEditor || tv.isEditable else { return nil }
+        return tv
+    }
+    private var activeUndo: UndoManager { fieldEditor()?.undoManager ?? store.undoManager }
+    @objc func undoAction(_ sender: Any?) { activeUndo.undo() }
+    @objc func redoAction(_ sender: Any?) { activeUndo.redo() }
+
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        guard store != nil else { return true }
+        switch item.action {
+        case #selector(undoAction(_:)):
+            let u = activeUndo
+            item.title = u.undoMenuItemTitle
+            return u.canUndo
+        case #selector(redoAction(_:)):
+            let u = activeUndo
+            item.title = u.redoMenuItemTitle
+            return u.canRedo
+        default: return true
+        }
+    }
+
+    private func libraryMenu(_ w: MainWindowController) -> NSMenuItem {
+        func it(_ t: String, _ a: Selector) -> NSMenuItem { let i = NSMenuItem(title: t, action: a, keyEquivalent: ""); i.target = w; return i }
+        let top = NSMenuItem(title: "Library", action: nil, keyEquivalent: "")
+        let m = NSMenu(title: "Library")
+        [it("Export Playlist…", #selector(MainWindowController.exportPlaylist(_:))),
+         it("Import Playlist…", #selector(MainWindowController.importPlaylist(_:))),
+         it("Export Library…", #selector(MainWindowController.exportLibrary(_:))),
+         .separator(),
+         it("Find Missing Files", #selector(MainWindowController.findMissingFiles(_:))),
+         .separator(),
+         it("Back Up Library…", #selector(MainWindowController.backUpLibrary(_:))),
+         it("Restore from Backup…", #selector(MainWindowController.restoreLibrary(_:)))].forEach(m.addItem)
+        top.submenu = m
+        return top
+    }
+
     private func buildMenu() {
         let main = NSMenu()
         let w = mainWindow!
@@ -660,11 +906,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             item("Get Info", #selector(MainWindowController.getInfo(_:)), "i", target: w),
             item("Show in Finder", #selector(MainWindowController.showInFinder(_:)), "r", [.command, .shift], target: w),
             .separator(),
+            item("Show Duplicates", #selector(MainWindowController.showDuplicates(_:)), target: w).tagged(0),
+            { let i = item("Show Exact Duplicates", #selector(MainWindowController.showDuplicates(_:)), "", [.option], target: w).tagged(1); i.isAlternate = true; return i }(),
+            libraryMenu(w),
+            .separator(),
             item("Close Window", #selector(NSWindow.performClose(_:)), "w"),
         ])
         _ = submenu("Edit", [
-            item("Undo", Selector(("undo:")), "z"),
-            item("Redo", Selector(("redo:")), "z", [.command, .shift]),
+            item("Undo", #selector(undoAction(_:)), "z", target: self),
+            item("Redo", #selector(redoAction(_:)), "z", [.command, .shift], target: self),
             .separator(),
             item("Cut", #selector(NSText.cut(_:)), "x"),
             item("Copy", #selector(NSText.copy(_:)), "c"),

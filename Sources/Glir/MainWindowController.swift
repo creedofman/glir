@@ -33,6 +33,15 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSSplitV
     private let volume = NSSlider(value: 0.8, minValue: 0, maxValue: 1, target: nil, action: nil)
     private let split = NSSplitView()
     private var importStatus: String?
+    let duplicatesView: DuplicatesViewController
+    /// The source that was selected when the duplicates list opened (nil when it isn't showing).
+    private var duplicatesSource: Source?
+    lazy var housekeeping: Housekeeping = {
+        let h = Housekeeping(store: store, window: { [weak self] in self?.window })
+        h.currentSource = { [weak self] in self?.sourceList.selected ?? .library }
+        h.onSelectPlaylist = { [weak self] id in self?.sourceList.select(.playlist(id)) }
+        return h
+    }()
 
     init(store: LibraryStore, player: PlayerController, devices: DeviceManager, cds: CDManager) {
         self.store = store
@@ -43,6 +52,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSSplitV
         sourceList = SourceListController(store: store, devices: devices, cds: cds)
         trackList = TrackListController(store: store, player: player)
         deviceView = DeviceViewController(devices: devices, store: store)
+        duplicatesView = DuplicatesViewController(store: store)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1180, height: 720),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                               backing: .buffered, defer: false)
@@ -243,7 +253,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSSplitV
         ])
     }
 
-    private func sourceSelected(_ s: Source) {
+    func sourceSelected(_ s: Source) {
         switch s {
         case .device(let url):
             showingTracks = false
@@ -270,8 +280,20 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSSplitV
     }
 
     private func wire() {
-        sourceList.onSelect = { [weak self] s in self?.sourceSelected(s) }
+        sourceList.onSelect = { [weak self] s in
+            guard let self else { return }
+            // a playlist refresh re-selects the same source; that shouldn't close the duplicates list
+            if self.duplicatesSource == s { return }
+            self.duplicatesSource = nil
+            self.sourceSelected(s)
+        }
         sourceList.onEditSmart = { [weak self] id in self?.editSmartPlaylist(id) }
+        trackList.onLocate = { [weak self] t in self?.housekeeping.locate(t) }
+        duplicatesView.onDone = { [weak self] in
+            guard let self else { return }
+            self.duplicatesSource = nil
+            self.sourceSelected(self.sourceList.selected)
+        }
         trackList.onStatusChange = { [weak self] s in self?.statusLabel.stringValue = s }
         trackList.onGetInfo = { [weak self] in self?.getInfo(nil) }
         trackList.onIdentify = { [weak self] in self?.identifyBySound(nil) }
@@ -727,8 +749,43 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSSplitV
     @objc func getInfo(_ sender: Any?) {
         let sel = activeSelection()
         guard !sel.isEmpty else { NSSound.beep(); return }
+        if sel.count == 1, let id = sel[0].id, store.missingIds.contains(id) {
+            let a = NSAlert()
+            a.messageText = "The song “\(sel[0].title)” could not be found."
+            a.informativeText = "Locate its file to reconnect it, or open Get Info anyway."
+            a.addButton(withTitle: "Locate…")
+            a.addButton(withTitle: "Get Info")
+            a.addButton(withTitle: "Cancel")
+            switch a.runModal() {
+            case .alertFirstButtonReturn: housekeeping.locate(sel[0]); return
+            case .alertSecondButtonReturn: break
+            default: return
+            }
+        }
         infoWindow.show(sel)
     }
+
+    // MARK: Library housekeeping
+
+    /// File ▸ Show Duplicates (Option: exact duplicates).
+    @objc func showDuplicates(_ sender: Any?) { presentDuplicates(exact: (sender as? NSMenuItem)?.tag == 1) }
+
+    func presentDuplicates(exact: Bool) {
+        showingTracks = false
+        viewSwitch.isEnabled = false
+        searchField.isEnabled = false
+        statusLabel.stringValue = ""
+        duplicatesSource = sourceList.selected
+        duplicatesView.show(exact: exact)
+        show(duplicatesView.view)
+    }
+
+    @objc func findMissingFiles(_ sender: Any?) { housekeeping.findMissing() }
+    @objc func exportPlaylist(_ sender: Any?) { housekeeping.exportPlaylist() }
+    @objc func importPlaylist(_ sender: Any?) { housekeeping.importPlaylist() }
+    @objc func exportLibrary(_ sender: Any?) { housekeeping.exportLibrary() }
+    @objc func backUpLibrary(_ sender: Any?) { housekeeping.backup() }
+    @objc func restoreLibrary(_ sender: Any?) { housekeeping.restore() }
 
     // MARK: Split view
 

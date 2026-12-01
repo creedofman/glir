@@ -55,6 +55,43 @@ public struct TrackEdit {
             && stopTime == nil && skipWhenShuffling == nil && rememberPosition == nil && eqPreset == nil
     }
 
+    /// The edit that puts back `original`'s values for every field this edit changes (for Undo).
+    /// Artwork is handled by the caller, which has the file's previous picture.
+    public func inverse(restoring o: Track) -> TrackEdit {
+        var e = TrackEdit()
+        if title != nil { e.title = o.title }
+        if artist != nil { e.artist = o.artist }
+        if albumArtist != nil { e.albumArtist = o.albumArtist }
+        if album != nil { e.album = o.album }
+        if genre != nil { e.genre = o.genre }
+        if composer != nil { e.composer = o.composer }
+        if comment != nil { e.comment = o.comment }
+        if year != nil { e.year = .some(o.year) }
+        if trackNumber != nil { e.trackNumber = .some(o.trackNumber) }
+        if trackCount != nil { e.trackCount = .some(o.trackCount) }
+        if discNumber != nil { e.discNumber = .some(o.discNumber) }
+        if discCount != nil { e.discCount = .some(o.discCount) }
+        if compilation != nil { e.compilation = o.compilation }
+        if sortTitle != nil { e.sortTitle = o.sortTitle }
+        if sortArtist != nil { e.sortArtist = o.sortArtist }
+        if sortAlbumArtist != nil { e.sortAlbumArtist = o.sortAlbumArtist }
+        if sortAlbum != nil { e.sortAlbum = o.sortAlbum }
+        if sortComposer != nil { e.sortComposer = o.sortComposer }
+        if grouping != nil { e.grouping = o.grouping }
+        if bpm != nil { e.bpm = .some(o.bpm) }
+        if lyrics != nil { e.lyrics = o.lyrics }
+        if rating != nil { e.rating = o.rating }
+        if enabled != nil { e.enabled = o.enabled }
+        if volumeAdjustment != nil { e.volumeAdjustment = o.volumeAdjustment }
+        if startTime != nil { e.startTime = .some(o.startTime) }
+        if stopTime != nil { e.stopTime = .some(o.stopTime) }
+        if skipWhenShuffling != nil { e.skipWhenShuffling = o.skipWhenShuffling }
+        if rememberPosition != nil { e.rememberPosition = o.rememberPosition }
+        if eqPreset != nil { e.eqPreset = o.eqPreset }
+        if mediaKind != nil { e.mediaKind = o.mediaKind }
+        return e
+    }
+
     func applied(to t: Track) -> Track {
         var t = t
         if let v = title { t.title = v }

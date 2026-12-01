@@ -31,6 +31,16 @@ enum Prefs {
         get { min(12, max(0, UserDefaults.standard.integer(forKey: "crossfadeSeconds"))) }
         set { UserDefaults.standard.set(min(12, max(0, newValue)), forKey: "crossfadeSeconds") }
     }
+    /// Import whatever is dropped in the "Automatically Add to Glir" folder (default on).
+    static var autoAddEnabled: Bool {
+        get { UserDefaults.standard.object(forKey: "autoAddEnabled") as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: "autoAddEnabled") }
+    }
+    /// Keep "Glir Library.xml" up to date for other apps (default on).
+    static var writeLibraryXML: Bool {
+        get { UserDefaults.standard.object(forKey: "writeLibraryXML") as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: "writeLibraryXML") }
+    }
     static var acoustIDKey: String {
         get { UserDefaults.standard.string(forKey: "acoustIDKey") ?? "" }
         set { UserDefaults.standard.set(newValue.trimmingCharacters(in: .whitespaces), forKey: "acoustIDKey") }

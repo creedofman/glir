@@ -10,10 +10,12 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
     private let keyField = NSTextField(string: "")
     private let crossfade = NSPopUpButton()
     private let soundCheck = NSButton(checkboxWithTitle: "Sound Check", target: nil, action: nil)
+    private let autoAdd = NSButton(checkboxWithTitle: "Automatically add songs from the “Automatically Add to Glir” folder", target: nil, action: nil)
+    private let writeXML = NSButton(checkboxWithTitle: "Keep an iTunes-compatible library file up to date", target: nil, action: nil)
     private let toolStatus = NSTextField(wrappingLabelWithString: "")
 
     init() {
-        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 470),
+        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 600),
                          styleMask: [.titled, .closable], backing: .buffered, defer: false)
         w.title = "Glir Settings"
         w.appearance = NSAppearance(named: .aqua)
@@ -49,6 +51,8 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         soundCheck.action = #selector(save)
         eject.target = self
         eject.action = #selector(save)
+        autoAdd.target = self; autoAdd.action = #selector(save)
+        writeXML.target = self; writeXML.action = #selector(save)
         keyField.placeholderString = "Paste your AcoustID application key"
         keyField.delegate = self
         keyField.widthAnchor.constraint(equalToConstant: 300).isActive = true
@@ -72,11 +76,16 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
             [NSGridCell.emptyContentView, note("Not used between songs of the same album that play gapless, or for audiobooks.")],
             [NSGridCell.emptyContentView, soundCheck],
             [NSGridCell.emptyContentView, note("Plays songs at a similar volume. Glir measures each song's loudness when it is added, and in the background for songs added earlier.")],
+            [heading("Library"), NSGridCell.emptyContentView],
+            [NSGridCell.emptyContentView, autoAdd],
+            [NSGridCell.emptyContentView, note("Songs dropped in \(LibraryPaths.autoAddFolder.path) are added and removed from the folder. Anything that can't be added is moved to its “Not Added” folder.")],
+            [NSGridCell.emptyContentView, writeXML],
+            [NSGridCell.emptyContentView, note("Writes “Glir Library.xml” (songs and playlists) in your Glir folder, a few seconds after each change, for apps that read iTunes libraries.")],
         ])
         grid.rowSpacing = 8
         grid.column(at: 0).xPlacement = .trailing
-        for r in [0, 3, 6, 10] { grid.row(at: r).topPadding = r == 0 ? 0 : 10; grid.cell(atColumnIndex: 0, rowIndex: r).xPlacement = .leading }
-        for r in [2, 8, 12, 14] { grid.cell(atColumnIndex: 1, rowIndex: r).contentView?.widthAnchor.constraint(equalToConstant: 360).isActive = true }
+        for r in [0, 3, 6, 10, 15] { grid.row(at: r).topPadding = r == 0 ? 0 : 10; grid.cell(atColumnIndex: 0, rowIndex: r).xPlacement = .leading }
+        for r in [2, 8, 12, 14, 17, 19] { grid.cell(atColumnIndex: 1, rowIndex: r).contentView?.widthAnchor.constraint(equalToConstant: 360).isActive = true }
         grid.translatesAutoresizingMaskIntoConstraints = false
         let root = NSView()
         root.addSubview(grid)
@@ -97,6 +106,8 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         keyField.stringValue = Prefs.acoustIDKey
         crossfade.selectItem(at: Prefs.crossfadeSeconds)
         soundCheck.state = Prefs.soundCheck ? .on : .off
+        autoAdd.state = Prefs.autoAddEnabled ? .on : .off
+        writeXML.state = Prefs.writeLibraryXML ? .on : .off
         let fp = Fingerprinter.fpcalc
         toolStatus.stringValue = fp == nil ? "⚠️ fpcalc (Chromaprint) not found — identifying by sound is unavailable."
                                            : "✓ fpcalc found (\(fp!.path.contains(".app/") ? "bundled with Glir" : fp!.path))."
@@ -115,6 +126,11 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         Prefs.ejectAfterImport = eject.state == .on
         Prefs.acoustIDKey = keyField.stringValue
         Prefs.crossfadeSeconds = max(0, crossfade.indexOfSelectedItem)
+        if Prefs.autoAddEnabled != (autoAdd.state == .on) || Prefs.writeLibraryXML != (writeXML.state == .on) {
+            Prefs.autoAddEnabled = autoAdd.state == .on
+            Prefs.writeLibraryXML = writeXML.state == .on
+            NotificationCenter.default.post(name: .housekeepingSettingsChanged, object: nil)
+        }
         if Prefs.soundCheck != (soundCheck.state == .on) {
             Prefs.soundCheck = soundCheck.state == .on
             NotificationCenter.default.post(name: .soundSettingsChanged, object: nil)

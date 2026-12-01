@@ -9,8 +9,36 @@ public enum LibraryPaths {
         if let p = ProcessInfo.processInfo.environment["GLIR_LIBRARY_ROOT"], !p.isEmpty {
             return URL(fileURLWithPath: p, isDirectory: true)
         }
-        return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Music/Glir", isDirectory: true)
+        if let p = customRootPath { return URL(fileURLWithPath: p, isDirectory: true) }
+        return defaultRoot
     }
+    public static var defaultRoot: URL {
+        FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Music/Glir", isDirectory: true)
+    }
+
+    // MARK: Multiple libraries
+
+    /// Preference key holding the library folder chosen at launch (Option held); absent = the default.
+    public static let customRootKey = "libraryRoot"
+    public static var customRootPath: String? {
+        guard let p = UserDefaults.standard.string(forKey: customRootKey), !p.isEmpty else { return nil }
+        return p
+    }
+    /// Remembers a library folder for next launch (nil returns to the default).
+    public static func setCustomRoot(_ url: URL?) {
+        if let u = url, u.standardizedFileURL.path != defaultRoot.standardizedFileURL.path {
+            UserDefaults.standard.set(u.standardizedFileURL.path, forKey: customRootKey)
+        } else {
+            UserDefaults.standard.removeObject(forKey: customRootKey)
+        }
+    }
+    /// Whether a folder already holds a Glir library.
+    public static func isLibrary(_ folder: URL) -> Bool {
+        FileManager.default.fileExists(atPath: folder.appendingPathComponent("Glir Library.sqlite").path)
+    }
+    public static var devicesFolder: URL { root.appendingPathComponent("Devices", isDirectory: true) }
+    public static var autoAddFolder: URL { root.appendingPathComponent(AutoAddFolder.folderName, isDirectory: true) }
+    public static var libraryXML: URL { root.appendingPathComponent("Glir Library.xml") }
     public static var media: URL { root.appendingPathComponent("Media", isDirectory: true) }
     public static var database: URL { root.appendingPathComponent("Glir Library.sqlite") }
 
@@ -32,7 +60,7 @@ public enum LibraryPaths {
 
     /// One-time move of a library created when the app was called Crate (~/Music/Crate).
     public static func migrateFromCrate() {
-        guard ProcessInfo.processInfo.environment["GLIR_LIBRARY_ROOT"] == nil else { return }
+        guard ProcessInfo.processInfo.environment["GLIR_LIBRARY_ROOT"] == nil, customRootPath == nil else { return }
         let fm = FileManager.default
         let old = fm.homeDirectoryForCurrentUser.appendingPathComponent("Music/Crate", isDirectory: true)
         if !fm.fileExists(atPath: root.path), fm.fileExists(atPath: old.path) {
@@ -365,5 +393,58 @@ public final class LibraryDatabase: @unchecked Sendable {
                 try item.insert(db)
             }
         }
+    }
+}
+
+// MARK: Undo support
+
+/// Playlists (with any folder contents) and their items, captured so they can be put back.
+public struct PlaylistSnapshot {
+    public var playlists: [Playlist]
+    public var items: [PlaylistItem]
+    public init(playlists: [Playlist], items: [PlaylistItem]) { self.playlists = playlists; self.items = items }
+}
+
+extension LibraryDatabase {
+    /// Captures the given playlists, everything inside folders among them, and their items.
+    public func snapshotPlaylists(ids: [Int64]) throws -> PlaylistSnapshot {
+        let all = try allPlaylists()
+        var wanted = Set(ids)
+        for id in ids { wanted.formUnion(PlaylistResolver.descendants(of: id, in: all)) }
+        return try dbQueue.read { db in
+            let items = try PlaylistItem.filter(wanted.contains(Column("playlistId"))).order(Column("playlistId"), Column("position")).fetchAll(db)
+            return PlaylistSnapshot(playlists: all.filter { $0.id.map(wanted.contains) ?? false }, items: items)
+        }
+    }
+
+    /// Puts a snapshot back: playlists are re-created (or reverted) with their original ids, and their items replaced.
+    /// Items whose track no longer exists are dropped.
+    public func restore(_ snap: PlaylistSnapshot) throws {
+        try dbQueue.write { db in
+            for var p in snap.playlists { try p.save(db) }
+            let pids = snap.playlists.compactMap(\.id)
+            for pid in pids { try db.execute(sql: "DELETE FROM playlistItem WHERE playlistId = ?", arguments: [pid]) }
+            let live = Set(try Int64.fetchAll(db, sql: "SELECT id FROM track"))
+            for var item in snap.items where live.contains(item.trackId) { try item.insert(db) }
+        }
+    }
+
+    /// Playlist items that point at any of these tracks (captured before deleting them).
+    public func playlistItems(forTracks ids: [Int64]) throws -> [PlaylistItem] {
+        try dbQueue.read { db in try PlaylistItem.filter(ids.contains(Column("trackId"))).fetchAll(db) }
+    }
+
+    /// Re-inserts removed tracks (keeping their ids) and their playlist items.
+    public func restoreTracks(_ tracks: [Track], items: [PlaylistItem]) throws {
+        try dbQueue.write { db in
+            for var t in tracks { try t.insert(db) }
+            let playlists = Set(try Int64.fetchAll(db, sql: "SELECT id FROM playlist"))
+            for var i in items where playlists.contains(i.playlistId) { try i.insert(db) }
+        }
+    }
+
+    /// Playlist ids → ordered items, for the library XML writer and exports.
+    public func replacePlaylist(_ p: Playlist) throws {
+        try dbQueue.write { db in var p = p; try p.save(db) }
     }
 }

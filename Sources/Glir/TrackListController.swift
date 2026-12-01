@@ -49,6 +49,8 @@ final class TrackListController: NSViewController, NSTableViewDataSource, NSTabl
     /// Called after every reload with the filtered, sorted list (drives the album views).
     var onDisplayedChange: (([Track]) -> Void)?
     var onGetArtwork: (() -> Void)?
+    /// Asked to locate a song whose file is missing (double-click, Return, context menu).
+    var onLocate: ((Track) -> Void)?
 
     private(set) var displayed: [Track] = []
     private var unfilteredCount = 0
@@ -223,6 +225,7 @@ final class TrackListController: NSViewController, NSTableViewDataSource, NSTabl
         nc.addObserver(self, selector: #selector(libraryChanged), name: .libraryChanged, object: nil)
         nc.addObserver(self, selector: #selector(playlistsChanged(_:)), name: .playlistsChanged, object: nil)
         nc.addObserver(self, selector: #selector(playerChanged), name: .playerStateChanged, object: nil)
+        nc.addObserver(self, selector: #selector(playerChanged), name: .missingChanged, object: nil)
         reload(keepSelection: false)
     }
 
@@ -349,9 +352,18 @@ final class TrackListController: NSViewController, NSTableViewDataSource, NSTabl
                 iv.contentTintColor = NSColor(white: 0.2, alpha: 1)
                 return iv
             }()
-            iv.image = t.id == player.currentTrackId
-                ? NSImage(systemSymbolName: player.isPlaying ? "speaker.wave.2.fill" : "speaker.fill", accessibilityDescription: nil)
-                : nil
+            if t.id == player.currentTrackId {
+                iv.image = NSImage(systemSymbolName: player.isPlaying ? "speaker.wave.2.fill" : "speaker.fill", accessibilityDescription: nil)
+                iv.contentTintColor = NSColor(white: 0.2, alpha: 1)
+                iv.toolTip = nil
+            } else if let id = t.id, store.missingIds.contains(id) {
+                iv.image = NSImage(systemSymbolName: "exclamationmark.circle.fill", accessibilityDescription: "File missing")
+                iv.contentTintColor = .systemRed
+                iv.toolTip = "The file for this song can't be found. Double-click to locate it."
+            } else {
+                iv.image = nil
+                iv.toolTip = nil
+            }
             return iv
         }
         let cell = (tableView.makeView(withIdentifier: col.identifier, owner: nil) as? NSTableCellView) ?? {
@@ -415,7 +427,7 @@ final class TrackListController: NSViewController, NSTableViewDataSource, NSTabl
         guard displayed.indices.contains(sender.tag) else { return }
         var t = displayed[sender.tag]
         t.enabled = sender.state == .on
-        store.update(t)
+        store.update(t, undoName: "Change Checkbox")
     }
 
     // MARK: Actions
@@ -423,6 +435,7 @@ final class TrackListController: NSViewController, NSTableViewDataSource, NSTabl
     @objc func playClicked() {
         let row = table.clickedRow >= 0 ? table.clickedRow : (table.selectedRowIndexes.first ?? 0)
         guard displayed.indices.contains(row) else { return }
+        if let id = displayed[row].id, store.missingIds.contains(id) { onLocate?(displayed[row]); return }
         player.play(queue: displayed.compactMap(\.id), startAt: row)
     }
 
@@ -461,10 +474,10 @@ final class TrackListController: NSViewController, NSTableViewDataSource, NSTabl
             let remaining = store.tracks(inPlaylist: pid).compactMap(\.id)
             // remove by occurrence when unsorted/unfiltered (duplicates allowed), else by id
             if table.sortDescriptors.isEmpty && searchText.isEmpty && grouping == .none {
-                store.setTracks(remaining.enumerated().filter { !removing.contains($0.offset) }.map(\.element), inPlaylist: pid)
+                store.setTracks(remaining.enumerated().filter { !removing.contains($0.offset) }.map(\.element), inPlaylist: pid, actionName: "Remove from Playlist")
             } else {
                 let idSet = Set(ids)
-                store.setTracks(remaining.filter { !idSet.contains($0) }, inPlaylist: pid)
+                store.setTracks(remaining.filter { !idSet.contains($0) }, inPlaylist: pid, actionName: "Remove from Playlist")
             }
         case .library, .audiobooks:
             let a = NSAlert()
@@ -483,6 +496,9 @@ final class TrackListController: NSViewController, NSTableViewDataSource, NSTabl
         }
     }
 
+    @objc private func locateClicked() {
+        if let t = targetRows().compactMap({ displayed.indices.contains($0) ? displayed[$0] : nil }).first(where: { $0.id.map(store.missingIds.contains) ?? false }) { onLocate?(t) }
+    }
     @objc private func playNextClicked() { player.playNext(selectedTracks().compactMap(\.id)) }
     @objc private func addToUpNextClicked() { player.addToUpNext(selectedTracks().compactMap(\.id)) }
 
@@ -568,6 +584,9 @@ final class TrackListController: NSViewController, NSTableViewDataSource, NSTabl
         kind.representedObject = allBooks ? MediaKind.music : MediaKind.audiobook
         menu.addItem(.separator())
         menu.addItem(withTitle: "Show in Finder", action: #selector(showInFinder), keyEquivalent: "").target = self
+        if targets.contains(where: { $0.id.map(store.missingIds.contains) ?? false }) {
+            menu.addItem(withTitle: "Locate Missing File…", action: #selector(locateClicked), keyEquivalent: "").target = self
+        }
         menu.addItem(.separator())
         if !isPlaylist || isManualPlaylist {
             menu.addItem(withTitle: isPlaylist ? "Remove from Playlist" : "Remove from Library…",
@@ -613,7 +632,7 @@ final class TrackListController: NSViewController, NSTableViewDataSource, NSTabl
             let insertAt = row - moving.filter { $0 < row }.count
             for i in moving.reversed() { order.remove(at: i) }
             order.insert(contentsOf: movingIds, at: max(0, min(insertAt, order.count)))
-            store.setTracks(order, inPlaylist: pid)
+            store.setTracks(order, inPlaylist: pid, actionName: "Reorder Playlist")
             return true
         }
         if !ids.isEmpty, case .playlist(let pid) = source, isManualPlaylist { store.add(ids, toPlaylist: pid); return true }
