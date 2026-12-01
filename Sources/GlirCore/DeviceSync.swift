@@ -17,10 +17,18 @@ public struct DeviceProfile: Codable, Equatable {
     /// Folder the player treats as audiobooks (resume, bookmarks, speed). Innioasis: "Audiobooks",
     /// capital A — anything outside it is treated as music.
     public var audiobookFolder: String = "Audiobooks"
+    /// File extensions the player plays as music. Anything else in the library is left off the device
+    /// (Glir never transcodes while syncing). Add "m4a", "flac"… only for players that handle them.
+    public var musicFormats: [String] = ["mp3"]
+
+    public func supportsMusic(_ t: Track) -> Bool {
+        musicFormats.contains(t.fileExtension.isEmpty ? "mp3" : t.fileExtension)
+    }
 
     public static let innioasisY2 = DeviceProfile(
         id: "innioasis-y2", displayName: "Innioasis Y2",
-        musicFolder: "Music", playlistFolder: "Music", artworkMaxPixels: 500, audiobookFolder: "Audiobooks")
+        musicFolder: "Music", playlistFolder: "Music", artworkMaxPixels: 500, audiobookFolder: "Audiobooks",
+        musicFormats: ["mp3"])
 
     /// Device path for a track. Music: `Music/Artist/Album/NN Title.mp3`.
     /// Audiobooks: `Audiobooks/Author/Book/NN Chapter.ext` (or `Author - Book/` when not nested).
@@ -29,7 +37,7 @@ public struct DeviceProfile: Codable, Equatable {
             let ext = t.fileExtension.isEmpty ? "mp3" : t.fileExtension
             return audiobookFolder + "/" + FileNaming.bookPath(for: t, ext: ext, nested: nestedBooks)
         }
-        return musicFolder + "/" + FileNaming.relativePath(for: t)
+        return musicFolder + "/" + FileNaming.relativePath(for: t, ext: t.fileExtension.isEmpty ? "mp3" : t.fileExtension)
     }
 
     /// Top-level folders Glir manages on the device.
@@ -247,6 +255,8 @@ public struct SyncPlan {
     public var playlists: [PlaylistContent] = []
     public var bytesToCopy: Int64 = 0
     public var bytesToFree: Int64 = 0
+    /// Songs left off because the player doesn't play their format (e.g. FLAC, AIFF).
+    public var unsupported: [Track] = []
 
     public var isEmpty: Bool { copies.isEmpty && deletions.isEmpty }
 }
@@ -308,6 +318,10 @@ public enum SyncPlanner {
                             profile: DeviceProfile, volume root: URL, nestedBooks: Bool = true) -> SyncPlan {
         let fm = FileManager.default
         var plan = SyncPlan()
+        plan.unsupported = desired.filter { !$0.isAudiobook && !profile.supportsMusic($0) }
+        let desired = desired.filter { $0.isAudiobook || profile.supportsMusic($0) }
+        let playable = Set(desired.compactMap(\.id))
+        let playlists = playlists.map { PlaylistContent(name: $0.name, trackIds: $0.trackIds.filter { playable.contains($0) }) }
         plan.desired = desired
         plan.playlists = playlists
         let owned = Set(manifest.tracks.values.map { $0.path.lowercased() })

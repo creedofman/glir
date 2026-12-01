@@ -44,6 +44,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSSplitV
         return h
     }()
 
+    lazy var burnController = BurnController(store: store, window: { [weak self] in self?.window })
+    lazy var printController = PrintController(store: store, window: { [weak self] in self?.window })
+
     init(store: LibraryStore, player: PlayerController, devices: DeviceManager, cds: CDManager) {
         self.store = store
         self.player = player
@@ -653,6 +656,64 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSSplitV
     }
     @objc func setSpeed(_ sender: NSMenuItem) { player.setAudiobookSpeed(Float(sender.tag) / 100) }
 
+    // MARK: Convert, burn, print
+
+    /// The setting a "Create <Format> Version" item uses: the Import Using choice when it is in that format, else a sensible default.
+    static func versionSetting(_ index: Int) -> EncoderSetting {
+        let base = EncoderSetting.versionChoices[min(max(0, index), EncoderSetting.versionChoices.count - 1)]
+        return Prefs.encoder.formatName == base.formatName ? Prefs.encoder : base
+    }
+
+    @objc func createVersion(_ sender: NSMenuItem) {
+        let sel = activeSelection()
+        guard !sel.isEmpty else { NSSound.beep(); return }
+        let setting = Self.versionSetting(sender.tag)
+        let a = NSAlert()
+        a.messageText = "Create \(setting.formatName) version\(sel.count == 1 ? "" : "s") of \(sel.count == 1 ? "“\(sel[0].title)”" : "\(sel.count) songs")?"
+        a.informativeText = "\(setting.displayName). Tags and cover art are kept. The new songs are added to your library next to the originals."
+        a.addButton(withTitle: "Add Versions")
+        a.addButton(withTitle: "Replace Originals…")
+        a.addButton(withTitle: "Cancel")
+        var replace = false
+        switch a.runModal() {
+        case .alertFirstButtonReturn: break
+        case .alertSecondButtonReturn:
+            let c = NSAlert()
+            c.messageText = "Replace the originals?"
+            c.informativeText = "The original file\(sel.count == 1 ? "" : "s") will be moved to the Trash and the new \(setting.formatName) version\(sel.count == 1 ? "" : "s") will take \(sel.count == 1 ? "its" : "their") place in your playlists."
+            c.alertStyle = .warning
+            c.addButton(withTitle: "Replace")
+            c.addButton(withTitle: "Cancel")
+            guard c.runModal() == .alertFirstButtonReturn else { return }
+            replace = true
+        default: return
+        }
+        store.createVersions(of: sel, setting: setting, replace: replace)
+    }
+
+    /// The name and songs that Burn and Print work on: the selection if there is one, else everything showing.
+    func listForActions() -> (String, [Track]) {
+        var name = "Library"
+        switch sourceList.selected {
+        case .playlist(let id): name = store.playlist(id)?.name ?? "Playlist"
+        case .audiobooks: name = "Audiobooks"
+        default: break
+        }
+        let sel = activeSelection()
+        if sel.count > 1 { return (name, sel) }
+        return (name, trackList.displayed)
+    }
+
+    @objc func burnPlaylist(_ sender: Any?) {
+        let (name, list) = listForActions()
+        burnController.burnPlaylist(name: name, tracks: list)
+    }
+
+    @objc func printList(_ sender: Any?) {
+        let (name, list) = listForActions()
+        printController.present(tracks: list, listName: name)
+    }
+
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         switch item.action {
         case #selector(setViewMode(_:)):
@@ -664,6 +725,14 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSSplitV
         case #selector(setSpeed(_:)):
             item.state = item.tag == Int((Prefs.audiobookSpeed * 100).rounded()) ? .on : .off
             return true
+        case #selector(createVersion(_:)):
+            let s = Self.versionSetting(item.tag)
+            item.title = "Create \(s.formatName) Version"
+            return showingTracks && !activeSelection().isEmpty
+        case #selector(burnPlaylist(_:)):
+            return showingTracks && !(listForActions().1.isEmpty)
+        case #selector(printList(_:)):
+            return showingTracks && !(listForActions().1.isEmpty)
         default:
             return true
         }

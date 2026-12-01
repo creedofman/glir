@@ -23,6 +23,8 @@ final class CDViewController: NSViewController, NSTableViewDataSource, NSTableVi
     private let lookupButton = NSButton(title: "Look Up Again", target: nil, action: nil)
     private let searchButton = NSButton(title: "Search by Name", target: nil, action: nil)
     private let encoderNote = NSTextField(labelWithString: "")
+    private let joinButton = NSButton(title: "Join CD Tracks", target: nil, action: nil)
+    private let logButton = NSButton(title: "Show Rip Log", target: nil, action: nil)
 
     init(cds: CDManager) {
         self.cds = cds
@@ -88,8 +90,8 @@ final class CDViewController: NSViewController, NSTableViewDataSource, NSTableVi
         searchButton.action = #selector(searchByName)
         let statusRow = NSStackView(views: [spinner, status, NSView(), searchButton, lookupButton])
 
-        for (id, title, w) in [("use", "", 22.0), ("num", "#", 30.0), ("title", "Name", 300.0), ("artist", "Artist", 200.0),
-                               ("time", "Time", 60.0), ("state", "", 90.0)] as [(String, String, CGFloat)] {
+        for (id, title, w) in [("use", "", 22.0), ("num", "#", 30.0), ("title", "Name", 200.0), ("artist", "Artist", 120.0),
+                               ("time", "Time", 50.0), ("state", "", 80.0), ("verify", "Verification", 140.0)] as [(String, String, CGFloat)] {
             let c = NSTableColumn(identifier: .init(id))
             c.title = title
             c.width = w
@@ -98,6 +100,8 @@ final class CDViewController: NSViewController, NSTableViewDataSource, NSTableVi
         table.usesAlternatingRowBackgroundColors = true
         table.rowHeight = 19
         table.style = .plain
+        table.allowsMultipleSelection = true
+        table.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
         table.dataSource = self
         table.delegate = self
         let scroll = NSScrollView()
@@ -114,7 +118,10 @@ final class CDViewController: NSViewController, NSTableViewDataSource, NSTableVi
         ejectButton.action = #selector(ejectClicked)
         encoderNote.font = .systemFont(ofSize: 11)
         encoderNote.textColor = .secondaryLabelColor
-        let buttons = NSStackView(views: [encoderNote, NSView(), ejectButton, importButton])
+        for b in [joinButton, logButton] { b.bezelStyle = .rounded; b.target = self }
+        joinButton.action = #selector(joinClicked)
+        logButton.action = #selector(showLog)
+        let buttons = NSStackView(views: [encoderNote, NSView(), logButton, joinButton, ejectButton, importButton])
 
         for v in [header, statusRow, scroll, buttons] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
@@ -169,8 +176,47 @@ final class CDViewController: NSViewController, NSTableViewDataSource, NSTableVi
         lookupButton.isEnabled = !s.isRipping && !s.isLookingUp
         searchButton.isEnabled = lookupButton.isEnabled
         let n = s.tracks.filter(\.include).count
-        encoderNote.stringValue = "\(n) of \(s.tracks.count) songs selected · \(Prefs.encoder.displayName.components(separatedBy: " —").first ?? "") · change in Settings"
+        encoderNote.stringValue = "\(n) of \(s.tracks.count) songs selected · \(Prefs.encoder.shortName) · change in Settings"
         table.reloadData()
+        updateJoinButton()
+        logButton.isHidden = s.lastLog == nil
+    }
+
+    // MARK: Join
+
+    /// Selected track numbers, in disc order.
+    private var selectedNumbers: [Int] {
+        guard let s = session else { return [] }
+        return table.selectedRowIndexes.compactMap { s.tracks.indices.contains($0) ? s.tracks[$0].number : nil }.sorted()
+    }
+
+    private func updateJoinButton() {
+        guard let s = session else { return }
+        let sel = selectedNumbers
+        let insideJoin = !sel.isEmpty && sel.allSatisfy { s.joinGroup(containing: $0) != nil }
+        let consecutive = sel.count >= 2 && zip(sel, sel.dropFirst()).allSatisfy { $1 == $0 + 1 }
+        joinButton.title = insideJoin ? "Unjoin CD Tracks" : "Join CD Tracks"
+        joinButton.isEnabled = !s.isRipping && (insideJoin || consecutive)
+    }
+
+    func tableViewSelectionDidChange(_ notification: Notification) { updateJoinButton() }
+
+    @objc func joinClicked() {
+        guard let url = volume, let s = session else { return }
+        let sel = selectedNumbers
+        if sel.allSatisfy({ s.joinGroup(containing: $0) != nil }) && !sel.isEmpty {
+            cds.update(url) { $0.joins.removeAll { j in !Set(j).isDisjoint(with: sel) } }
+        } else if sel.count >= 2 {
+            cds.update(url) { sess in
+                sess.joins.removeAll { !Set($0).isDisjoint(with: sel) }
+                sess.joins.append(sel)
+                for i in sess.tracks.indices where sel.contains(sess.tracks[i].number) { sess.tracks[i].include = true }
+            }
+        }
+    }
+
+    @objc private func showLog() {
+        if let u = session?.lastLog { NSWorkspace.shared.activateFileViewerSelecting([u]) }
     }
 
     // MARK: Table
@@ -188,13 +234,25 @@ final class CDViewController: NSViewController, NSTableViewDataSource, NSTableVi
             b.isEnabled = !s.isRipping
             return b
         case "num": return label("\(t.number)", align: .right)
-        case "title": return editable(t.title, row: row, key: "title", enabled: !s.isRipping)
+        case "title":
+            if let g = s.joinGroup(containing: t.number), g[0] != t.number {
+                return label("↳ joined with “\(s.tracks.first { $0.number == g[0] }?.title ?? "")”", color: .secondaryLabelColor)
+            }
+            return editable(t.title, row: row, key: "title", enabled: !s.isRipping)
         case "artist": return editable(t.artist.isEmpty ? s.album.albumArtist : t.artist, row: row, key: "artist", enabled: !s.isRipping)
-        case "time": return label(LCDView.format(s.duration(of: t.number)), align: .right)
+        case "time":
+            let g = s.joinGroup(containing: t.number)
+            if let g, g[0] != t.number { return label("") }
+            return label(LCDView.format((g ?? [t.number]).reduce(0) { $0 + s.duration(of: $1) }), align: .right)
         case "state":
             if s.importedNumbers.contains(t.number) { return label("✓ Imported", color: .systemGreen) }
             if s.currentNumber == t.number { return label("Importing…", color: .systemBlue) }
             return label("")
+        case "verify":
+            guard let st = s.ripStatus[t.number] else { return label("") }
+            let txt = st.summary
+            let color: NSColor = txt.hasPrefix("✓") ? .systemGreen : (txt.hasPrefix("⚠") || txt.hasPrefix("✗") ? .systemOrange : .secondaryLabelColor)
+            return label(txt, color: color)
         default: return nil
         }
     }

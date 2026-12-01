@@ -195,6 +195,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         if env("GLIR_DEMO_CD") != nil { cdTour(base); return }
         if env("GLIR_DEMO_ALBUMS") != nil { albumsTour(base); return }
         if env("GLIR_DEMO_MINI") != nil { miniTour(base); return }
+        if env("GLIR_DEMO_M5") != nil { m5Tour(base); return }
         if env("GLIR_DEMO_SMART") != nil { smartTour(base); return }
         if env("GLIR_DEMO_PLAYBACK") != nil { playbackTour(base); return }
         if env("GLIR_DEMO_SOUND") != nil { soundTour(base); return }
@@ -770,6 +771,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         later(9) {
             self.snapshot(self.mainWindow.window!, to: base.appendingPathComponent("14-cd.png"))
             log("cd status: \(self.cds.session(url)?.status ?? "-")")
+            if self.env("GLIR_DEMO_CDJOIN") != nil {
+                self.cds.update(url) { $0.joins = [[2, 3]] }
+                self.mainWindow.cdView.view.layoutSubtreeIfNeeded()
+                self.snapshot(self.mainWindow.window!, to: base.appendingPathComponent("14b-cd-join.png"))
+            }
             self.cds.rip(url)
             later(2.5) { self.snapshot(self.mainWindow.window!, to: base.appendingPathComponent("15-cd-importing.png")) }
             var token: NSObjectProtocol?
@@ -928,6 +934,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
     }
 
+    private func convertMenu(_ w: MainWindowController) -> NSMenuItem {
+        let top = NSMenuItem(title: "Convert", action: nil, keyEquivalent: "")
+        let m = NSMenu(title: "Convert")
+        for (i, f) in EncoderSetting.versionChoices.enumerated() {
+            let it = NSMenuItem(title: "Create \(f.formatName) Version", action: #selector(MainWindowController.createVersion(_:)), keyEquivalent: "")
+            it.target = w
+            it.tag = i
+            m.addItem(it)
+        }
+        top.submenu = m
+        return top
+    }
+
     private func libraryMenu(_ w: MainWindowController) -> NSMenuItem {
         func it(_ t: String, _ a: Selector) -> NSMenuItem { let i = NSMenuItem(title: t, action: a, keyEquivalent: ""); i.target = w; return i }
         let top = NSMenuItem(title: "Library", action: nil, keyEquivalent: "")
@@ -988,6 +1007,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             item("Add to Library…", #selector(MainWindowController.addToLibrary(_:)), "o", target: w),
             item("Add Audiobooks…", #selector(MainWindowController.addAudiobooks(_:)), "o", [.command, .shift], target: w),
             .separator(),
+            convertMenu(w),
+            item("Burn Playlist to Disc…", #selector(MainWindowController.burnPlaylist(_:)), target: w),
+            .separator(),
             item("Get Info", #selector(MainWindowController.getInfo(_:)), "i", target: w),
             item("Show in Finder", #selector(MainWindowController.showInFinder(_:)), "r", [.command, .shift], target: w),
             .separator(),
@@ -996,6 +1018,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             libraryMenu(w),
             .separator(),
             item("Close Window", #selector(NSWindow.performClose(_:)), "w"),
+            .separator(),
+            item("Print…", #selector(MainWindowController.printList(_:)), "p", target: w),
         ])
         _ = submenu("Edit", [
             item("Undo", #selector(undoAction(_:)), "z", target: self),
@@ -1042,7 +1066,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                 .tagged(Int((r * 100).rounded())))
         }
         _ = submenu("Controls", [
-            item("Play/Pause", #selector(MainWindowController.playPause(_:)), "p", target: w),
+            item("Play/Pause", #selector(MainWindowController.playPause(_:)), "p", [.command, .control], target: w),   // ⌘P is Print; Space also plays/pauses
             item("Next Song", #selector(MainWindowController.nextTrack(_:)), arrowRight, target: w),
             item("Previous Song", #selector(MainWindowController.previousTrack(_:)), arrowLeft, target: w),
             .separator(),

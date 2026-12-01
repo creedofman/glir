@@ -3,22 +3,84 @@ import AVFoundation
 
 public enum EncoderSetting: String, CaseIterable, Codable {
     case v0, v2, cbr320, cbr256
+    case aac128, aac192, aac256, aac320
+    case alac, aiff, wav
 
     public var displayName: String {
         switch self {
-        case .v0: return "Highest quality VBR (V0, ~245 kbps) — recommended"
-        case .v2: return "High quality VBR (V2, ~190 kbps) — smaller files"
-        case .cbr320: return "320 kbps constant bit rate"
-        case .cbr256: return "256 kbps constant bit rate"
+        case .v0: return "MP3 — highest quality VBR (V0, ~245 kbps) — recommended"
+        case .v2: return "MP3 — high quality VBR (V2, ~190 kbps) — smaller files"
+        case .cbr320: return "MP3 — 320 kbps constant bit rate"
+        case .cbr256: return "MP3 — 256 kbps constant bit rate"
+        case .aac128: return "AAC — 128 kbps (.m4a)"
+        case .aac192: return "AAC — 192 kbps (.m4a)"
+        case .aac256: return "AAC — 256 kbps (.m4a)"
+        case .aac320: return "AAC — 320 kbps (.m4a)"
+        case .alac: return "Apple Lossless (.m4a)"
+        case .aiff: return "AIFF (uncompressed)"
+        case .wav: return "WAV (uncompressed)"
         }
     }
 
+    /// Compact name for status lines: "MP3 V0", "AAC 256 kbps", "Apple Lossless".
+    public var shortName: String {
+        switch self {
+        case .v0: return "MP3 V0"
+        case .v2: return "MP3 V2"
+        case .cbr320: return "MP3 320 kbps"
+        case .cbr256: return "MP3 256 kbps"
+        case .aac128: return "AAC 128 kbps"
+        case .aac192: return "AAC 192 kbps"
+        case .aac256: return "AAC 256 kbps"
+        case .aac320: return "AAC 320 kbps"
+        default: return formatName
+        }
+    }
+
+    /// Short name for menus: "MP3", "AAC", "Apple Lossless", "AIFF", "WAV".
+    public var formatName: String {
+        switch self {
+        case .v0, .v2, .cbr320, .cbr256: return "MP3"
+        case .aac128, .aac192, .aac256, .aac320: return "AAC"
+        case .alac: return "Apple Lossless"
+        case .aiff: return "AIFF"
+        case .wav: return "WAV"
+        }
+    }
+
+    /// File extension of the encoded files.
+    public var fileExtension: String {
+        switch self {
+        case .v0, .v2, .cbr320, .cbr256: return "mp3"
+        case .aac128, .aac192, .aac256, .aac320, .alac: return "m4a"
+        case .aiff: return "aiff"
+        case .wav: return "wav"
+        }
+    }
+
+    public var isMP3: Bool { fileExtension == "mp3" }
+    public var isMP4: Bool { fileExtension == "m4a" }
+    /// AIFF and WAV carry text tags (ID3 chunk) but no cover art.
+    public var isPCM: Bool { self == .aiff || self == .wav }
+    public var supportsArtwork: Bool { !isPCM }
+
+    /// The "Create <Format> Version" menu choices: one entry per format, using the default quality.
+    public static let versionChoices: [EncoderSetting] = [.v0, .aac256, .alac, .aiff, .wav]
+
+    /// ffmpeg codec/quality arguments.
     var ffmpegArgs: [String] {
         switch self {
-        case .v0: return ["-q:a", "0"]
-        case .v2: return ["-q:a", "2"]
-        case .cbr320: return ["-b:a", "320k"]
-        case .cbr256: return ["-b:a", "256k"]
+        case .v0: return ["-c:a", "libmp3lame", "-q:a", "0"]
+        case .v2: return ["-c:a", "libmp3lame", "-q:a", "2"]
+        case .cbr320: return ["-c:a", "libmp3lame", "-b:a", "320k"]
+        case .cbr256: return ["-c:a", "libmp3lame", "-b:a", "256k"]
+        case .aac128: return ["-c:a", Transcoder.aacCodec, "-b:a", "128k"]
+        case .aac192: return ["-c:a", Transcoder.aacCodec, "-b:a", "192k"]
+        case .aac256: return ["-c:a", Transcoder.aacCodec, "-b:a", "256k"]
+        case .aac320: return ["-c:a", Transcoder.aacCodec, "-b:a", "320k"]
+        case .alac: return ["-c:a", "alac"]
+        case .aiff: return ["-c:a", "pcm_s16be"]
+        case .wav: return ["-c:a", "pcm_s16le"]
         }
     }
 }
@@ -110,7 +172,9 @@ public final class LibraryImporter: @unchecked Sendable {
         return g.contains("audiobook") || g.contains("audio book") || g == "spoken word" || g == "speech"
     }
 
-    public func importOne(_ source: URL, overrideTag: ID3Tag? = nil, kind: ImportKind = .auto) async throws -> Track {
+    /// `forceConvert` re-encodes even MP3 sources (used by Create Version).
+    public func importOne(_ source: URL, overrideTag: ID3Tag? = nil, kind: ImportKind = .auto,
+                          forceConvert: Bool = false) async throws -> Track {
         let fm = FileManager.default
         let ext = source.pathExtension.lowercased()
         let isMP3 = ext == "mp3"
@@ -128,10 +192,14 @@ public final class LibraryImporter: @unchecked Sendable {
         case .auto: audiobook = Self.looksLikeAudiobook(ext: ext, genre: quickGenre)
         }
 
-        if audiobook && !isMP3 && Self.audiobookPassthrough.contains(ext) {
+        if audiobook && !isMP3 && !forceConvert && Self.audiobookPassthrough.contains(ext) {
             tag = overrideTag ?? probeMetadata(source)
             tag.artwork = nil   // stays inside the file; the library only records that it exists
-        } else if isMP3 {
+        } else if !forceConvert && !isMP3 && ext == "m4a" && encoder.isMP4 {
+            // already AAC/ALAC in an .m4a: keep it as it is
+            tag = overrideTag ?? probeMetadata(source)
+            tag.artwork = nil
+        } else if isMP3 && !forceConvert {
             tag = overrideTag ?? ID3Reader.read(url: source) ?? ID3Tag()
             if overrideTag != nil {   // re-tag a copy rather than the original
                 let tmp = fm.temporaryDirectory.appendingPathComponent("glir-" + UUID().uuidString)
@@ -153,17 +221,8 @@ public final class LibraryImporter: @unchecked Sendable {
                 tag = probeMetadata(source)
                 tag.artwork = extractArtwork(source, ffmpeg: ffmpeg, into: tmp)
             }
-            let out = tmp.appendingPathComponent("converted.mp3")
-            let r = try ExternalTools.run(ffmpeg, [
-                "-nostdin", "-y", "-loglevel", "error", "-i", source.path,
-                "-map", "0:a:0", "-vn", "-c:a", "libmp3lame"] + encoder.ffmpegArgs + [
-                "-map_metadata", "-1", "-id3v2_version", "0", "-write_id3v1", "0", out.path,
-            ])
-            guard r.status == 0, fm.fileExists(atPath: out.path) else {
-                throw ExternalTools.ToolError.failed("ffmpeg", r.stderr)
-            }
-            try ID3Writer.write(tag, to: out)
-            workFile = out
+            workFile = try Transcoder.encode(source: source, tag: tag, setting: encoder, in: tmp, ffmpeg: ffmpeg)
+            if !encoder.supportsArtwork { tag.artwork = nil }
         }
 
         var track = Track(relativePath: "")

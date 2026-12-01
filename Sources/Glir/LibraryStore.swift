@@ -460,6 +460,34 @@ final class LibraryStore {
         }
     }
 
+    /// File ▸ Convert ▸ Create <Format> Version. Runs in the background and reports through the import progress display.
+    func createVersions(of list: [Track], setting: EncoderSetting, replace: Bool, completion: (() -> Void)? = nil) {
+        guard !isImporting, !list.isEmpty else { NSSound.beep(); return }
+        isImporting = true
+        let importer = self.importer, db = self.db, media = LibraryPaths.media
+        Task.detached {
+            let out = await VersionCreator.createAll(list, setting: setting, importer: importer, db: db, mediaRoot: media, replace: replace) { i, n, name in
+                DispatchQueue.main.async {
+                    NotificationCenter.default.post(name: .importProgress, object: nil,
+                                                    userInfo: ["index": i, "total": n, "name": name, "verb": "Converting"])
+                }
+            }
+            await MainActor.run {
+                self.isImporting = false
+                self.reloadTracks()
+                if replace { self.reloadPlaylists() }
+                NotificationCenter.default.post(name: .importFinished, object: nil)
+                if !out.failures.isEmpty {
+                    let a = NSAlert()
+                    a.messageText = "\(out.failures.count) song\(out.failures.count == 1 ? "" : "s") couldn't be converted"
+                    a.informativeText = out.failures.prefix(8).map { "\($0.0.title): \($0.1)" }.joined(separator: "\n")
+                    a.runModal()
+                }
+                completion?()
+            }
+        }
+    }
+
     /// Imports files from the watch folder; the files are deleted when added and moved to "Not Added" when they fail.
     func autoAdd(files: [URL], folder: URL, completion: @escaping () -> Void) {
         if isImporting { completion(); return }

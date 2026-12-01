@@ -40,6 +40,8 @@ public enum LibraryPaths {
     public static var autoAddFolder: URL { root.appendingPathComponent(AutoAddFolder.folderName, isDirectory: true) }
     public static var libraryXML: URL { root.appendingPathComponent("Glir Library.xml") }
     public static var media: URL { root.appendingPathComponent("Media", isDirectory: true) }
+    /// Rip logs written by CD imports.
+    public static var ripLogs: URL { root.appendingPathComponent("Rip Logs", isDirectory: true) }
     public static var database: URL { root.appendingPathComponent("Glir Library.sqlite") }
 
     /// Stable identity of this library, recorded on devices it syncs so another library

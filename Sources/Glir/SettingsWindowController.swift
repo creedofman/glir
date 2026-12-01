@@ -6,6 +6,8 @@ import GlirCore
 final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
     private let encoder = NSPopUpButton()
     private let cdAction = NSPopUpButton()
+    private let secure = NSButton(checkboxWithTitle: "Use error correction when reading Audio CDs (reads each track twice)", target: nil, action: nil)
+    private let accurate = NSButton(checkboxWithTitle: "Check rips against the AccurateRip database", target: nil, action: nil)
     private let eject = NSButton(checkboxWithTitle: "Eject the CD when importing finishes", target: nil, action: nil)
     private let keyField = NSTextField(string: "")
     private let crossfade = NSPopUpButton()
@@ -18,7 +20,7 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
     private let toolStatus = NSTextField(wrappingLabelWithString: "")
 
     init() {
-        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 700),
+        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 800),
                          styleMask: [.titled, .closable], backing: .buffered, defer: false)
         w.title = "Glir Settings"
         w.appearance = NSAppearance(named: .aqua)
@@ -54,6 +56,8 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         soundCheck.action = #selector(save)
         eject.target = self
         eject.action = #selector(save)
+        secure.target = self; secure.action = #selector(save)
+        accurate.target = self; accurate.action = #selector(save)
         songNotes.target = self; songNotes.action = #selector(notesToggled)
         menuBar.target = self; menuBar.action = #selector(menuBarToggled)
         notifyStatus.font = .systemFont(ofSize: 11)
@@ -69,10 +73,13 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
 
         let grid = NSGridView(views: [
             [heading("Importing"), NSGridCell.emptyContentView],
-            [NSTextField(labelWithString: "MP3 quality:"), encoder],
-            [NSGridCell.emptyContentView, note("Used when converting other formats and ripping CDs. Existing MP3s are copied as-is.")],
+            [NSTextField(labelWithString: "Import Using:"), encoder],
+            [NSGridCell.emptyContentView, note("Used when ripping CDs and converting other formats. Songs already in MP3 or AAC/ALAC .m4a form (matching this choice) are copied as-is. AIFF and WAV keep text tags but not cover art. The Innioasis Y2 plays MP3 only, so other formats stay off the device.")],
             [heading("Audio CDs"), NSGridCell.emptyContentView],
             [NSTextField(labelWithString: "When a CD is inserted:"), cdAction],
+            [NSGridCell.emptyContentView, secure],
+            [NSGridCell.emptyContentView, accurate],
+            [NSGridCell.emptyContentView, note("Logs are saved in \(LibraryPaths.ripLogs.path). Without a network connection the AccurateRip check is skipped.")],
             [NSGridCell.emptyContentView, eject],
             [heading("Identify by Sound"), NSGridCell.emptyContentView],
             [NSTextField(labelWithString: "AcoustID key:"), NSStackView(views: [keyField, getKey])],
@@ -96,8 +103,8 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         ])
         grid.rowSpacing = 8
         grid.column(at: 0).xPlacement = .trailing
-        for r in [0, 3, 6, 10, 15, 20] { grid.row(at: r).topPadding = r == 0 ? 0 : 10; grid.cell(atColumnIndex: 0, rowIndex: r).xPlacement = .leading }
-        for r in [2, 8, 12, 14, 17, 19, 22, 24] { grid.cell(atColumnIndex: 1, rowIndex: r).contentView?.widthAnchor.constraint(equalToConstant: 360).isActive = true }
+        for r in [0, 3, 9, 13, 18, 23] { grid.row(at: r).topPadding = r == 0 ? 0 : 10; grid.cell(atColumnIndex: 0, rowIndex: r).xPlacement = .leading }
+        for r in [2, 7, 11, 15, 17, 20, 22, 25, 27] { grid.cell(atColumnIndex: 1, rowIndex: r).contentView?.widthAnchor.constraint(equalToConstant: 360).isActive = true }
         grid.translatesAutoresizingMaskIntoConstraints = false
         let root = NSView()
         root.addSubview(grid)
@@ -115,6 +122,8 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         encoder.selectItem(at: EncoderSetting.allCases.firstIndex(of: Prefs.encoder) ?? 0)
         cdAction.selectItem(at: Prefs.CDAction.allCases.firstIndex(of: Prefs.cdAction) ?? 1)
         eject.state = Prefs.ejectAfterImport ? .on : .off
+        secure.state = Prefs.secureRip ? .on : .off
+        accurate.state = Prefs.accurateRip ? .on : .off
         keyField.stringValue = Prefs.acoustIDKey
         crossfade.selectItem(at: Prefs.crossfadeSeconds)
         soundCheck.state = Prefs.soundCheck ? .on : .off
@@ -139,6 +148,8 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         Prefs.encoder = EncoderSetting.allCases[max(0, encoder.indexOfSelectedItem)]
         Prefs.cdAction = Prefs.CDAction.allCases[max(0, cdAction.indexOfSelectedItem)]
         Prefs.ejectAfterImport = eject.state == .on
+        Prefs.secureRip = secure.state == .on
+        Prefs.accurateRip = accurate.state == .on
         Prefs.acoustIDKey = keyField.stringValue
         Prefs.crossfadeSeconds = max(0, crossfade.indexOfSelectedItem)
         if Prefs.autoAddEnabled != (autoAdd.state == .on) || Prefs.writeLibraryXML != (writeXML.state == .on) {

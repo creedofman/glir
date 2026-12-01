@@ -13,6 +13,16 @@ enum Prefs {
         get { EncoderSetting(rawValue: UserDefaults.standard.string(forKey: "encoder") ?? "") ?? .v0 }
         set { UserDefaults.standard.set(newValue.rawValue, forKey: "encoder") }
     }
+    /// Read each CD track twice and compare, retrying on mismatch (slower, but catches read errors).
+    static var secureRip: Bool {
+        get { UserDefaults.standard.object(forKey: "secureRip") as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: "secureRip") }
+    }
+    /// Check ripped tracks against the AccurateRip database (needs the network; skipped quietly when offline).
+    static var accurateRip: Bool {
+        get { UserDefaults.standard.object(forKey: "accurateRip") as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: "accurateRip") }
+    }
     enum CDAction: String, CaseIterable { case show, ask, importAutomatically }
     static var cdAction: CDAction {
         get { CDAction(rawValue: UserDefaults.standard.string(forKey: "cdAction") ?? "") ?? .ask }
@@ -86,6 +96,13 @@ final class CDSession {
     var importedNumbers = Set<Int>()
     var currentNumber: Int?
     var askedToImport = false
+    /// Consecutive tracks that are ripped as one file (each entry ≥ 2 numbers).
+    var joins: [[Int]] = []
+    var ripStatus: [Int: TrackRipStatus] = [:]
+    var lastLog: URL?
+    var accurateRipNote = ""
+
+    func joinGroup(containing n: Int) -> [Int]? { joins.first { $0.contains(n) } }
 
     init(cd: AudioCD) {
         self.cd = cd
@@ -239,7 +256,7 @@ final class CDManager: NSObject {
             let a = NSAlert()
             a.messageText = "Import “\(s.album.album)” into Glir?"
             a.informativeText = "\(s.tracks.count) songs" + (s.album.albumArtist.isEmpty ? "" : " by \(s.album.albumArtist)")
-                + ". Songs are converted to MP3 (\(Prefs.encoder.displayName.components(separatedBy: " —").first ?? "")) and added to your library."
+                + ". Songs are converted to (\(Prefs.encoder.shortName)) and added to your library."
             a.addButton(withTitle: "Import")
             a.addButton(withTitle: "Not Now")
             if a.runModal() == .alertFirstButtonReturn { rip(url) }
@@ -266,34 +283,97 @@ final class CDManager: NSObject {
         s.isRipping = true
         s.cancelRip = false
         s.importedNumbers = []
-        let album = s.album, total = s.tracks.count, files = s.cd.files
+        s.ripStatus = [:]
+        s.lastLog = nil
+        s.accurateRipNote = ""
+        let album = s.album, total = s.tracks.count, files = s.cd.files, toc = s.cd.toc
+        let units = RipPlanner.units(tracks: s.tracks, joins: s.joins)
+        let titles = Dictionary(uniqueKeysWithValues: s.tracks.map { ($0.number, $0) })
+        let secure = Prefs.secureRip, checkAR = Prefs.accurateRip
         let importer = store.importer
         importer.encoder = Prefs.encoder
         changed(url)
         Task {
             var failures: [String] = []
-            for (i, t) in todo.enumerated() {
+            // AccurateRip entry for the disc (nil = unreachable or switched off)
+            var pressings: [AccurateRipPressing]?
+            if checkAR {
+                s.status = "Checking AccurateRip…"
+                changed(url)
+                do {
+                    pressings = try await AccurateRip.fetch(toc)
+                    s.accurateRipNote = pressings!.isEmpty ? "this disc is not in the database" : "\(pressings!.count) pressing(s) in the database"
+                } catch {
+                    s.accurateRipNote = "not reachable (\(error.localizedDescription)); tracks were not verified"
+                }
+            } else { s.accurateRipNote = "turned off in Settings" }
+            let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("glir-rip-" + UUID().uuidString)
+            try? FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+            for (i, u) in units.enumerated() {
                 if s.cancelRip { break }
-                s.currentNumber = t.number
-                s.status = "Importing \(i + 1) of \(todo.count): \(t.title)"
+                let first = titles[u.first]!
+                s.currentNumber = u.first
+                s.status = "Importing \(i + 1) of \(units.count): \(first.title)"
                 changed(url)
                 NotificationCenter.default.post(name: .importProgress, object: nil, userInfo:
-                    ["index": i + 1, "total": todo.count, "name": t.title, "verb": "Importing"])
-                guard let file = files[t.number] else { failures.append("Track \(t.number): file missing"); continue }
-                let tag = album.tag(for: t, trackCount: total)
-                do {
-                    _ = try await Task.detached { try await importer.importOne(file, overrideTag: tag) }.value
-                    s.importedNumbers.insert(t.number)
-                } catch {
-                    failures.append("\(t.title): \(error.localizedDescription)")
+                    ["index": i + 1, "total": units.count, "name": first.title, "verb": "Importing"])
+                var pcms: [Data] = []
+                var unitOK = true
+                for n in u.numbers {
+                    var st = TrackRipStatus(number: n, title: titles[n]?.title ?? "Track \(n)")
+                    guard let file = files[n] else {
+                        failures.append("Track \(n): file missing"); st.read = .failed("file missing"); s.ripStatus[n] = st; unitOK = false; continue
+                    }
+                    let (data, outcome) = await Task.detached { () -> (Data?, ReadOutcome) in
+                        func pcm() throws -> Data { try CDAudio.pcm(ofAIFF: try SecureReader.uncachedRead(file)) }
+                        if secure { return SecureReader.readSecurely(maxAttempts: 5, pcm) }
+                        do { return (try pcm(), .consistent(attempts: 1)) } catch { return (nil, .failed(error.localizedDescription)) }
+                    }.value
+                    st.read = outcome
+                    if let d = data {
+                        let c = AccurateRip.checksums(pcm: d, isFirst: n == toc.firstTrack, isLast: n == toc.lastTrack)
+                        st.crc1 = c.v1; st.crc2 = c.v2
+                        if let p = pressings { st.accurate = AccurateRip.verdict(trackIndex: n - toc.firstTrack, checksums: c, pressings: p) }
+                        else if checkAR { st.accurate = .unavailable(s.accurateRipNote) }
+                        pcms.append(d)
+                    } else {
+                        failures.append("\(st.title): \(outcome)"); unitOK = false
+                    }
+                    s.ripStatus[n] = st
+                    changed(url)
                 }
+                guard unitOK, !pcms.isEmpty else { continue }
+                let wav = tmpDir.appendingPathComponent("unit-\(u.first).aiff")
+                let tag = album.tag(for: first, trackCount: total)
+                do {
+                    try CDAudio.aiff(wrappingPCM: RipPlanner.concatenate(pcms)).write(to: wav)
+                    _ = try await Task.detached { try await importer.importOne(wav, overrideTag: tag) }.value
+                    for n in u.numbers { s.importedNumbers.insert(n) }
+                } catch {
+                    failures.append("\(first.title): \(error.localizedDescription)")
+                }
+                try? FileManager.default.removeItem(at: wav)
                 store.reloadTracks()
             }
             s.isRipping = false
             s.currentNumber = nil
             let cancelled = s.cancelRip
-            s.status = cancelled ? "Import stopped after \(s.importedNumbers.count) song(s)."
+            // the log, beside the library
+            let statuses = s.tracks.compactMap { s.ripStatus[$0.number] }
+            if !statuses.isEmpty {
+                let text = RipLog.render(album: album.album, artist: album.albumArtist, discID: toc.musicBrainzDiscID, secure: secure,
+                                         accurateRipNote: s.accurateRipNote, tracks: statuses)
+                s.lastLog = try? RipLog.write(text, album: album.album, to: LibraryPaths.ripLogs)
+            }
+            let verified = statuses.filter { if case .verified = $0.accurate ?? .mismatch { return true } else { return false } }.count
+            let flagged = statuses.filter { !($0.read?.isGood ?? false) || $0.accurate == .mismatch }.count
+            var msg = cancelled ? "Import stopped after \(s.importedNumbers.count) song(s)."
                 : "Imported \(s.importedNumbers.count) of \(todo.count) songs."
+            if !cancelled && checkAR && pressings != nil { msg += " \(verified) verified by AccurateRip." }
+            if flagged > 0 { msg += " \(flagged) need a look (see the log)." }
+            s.status = msg
             NotificationCenter.default.post(name: .importFinished, object: nil)
             changed(url)
             if !failures.isEmpty {
@@ -303,7 +383,7 @@ final class CDManager: NSObject {
                 a.runModal()
             } else if !cancelled {
                 NSSound(named: "Glass")?.play()
-                if Prefs.ejectAfterImport { eject(url) }
+                if Prefs.ejectAfterImport && flagged == 0 { eject(url) }
             }
         }
     }
