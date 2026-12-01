@@ -28,6 +28,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         d.set(true, forKey: "migratedFromCrate")
     }
 
+    @objc func nextChapter(_ sender: Any?) { player.nextChapter() }
+    @objc func previousChapter(_ sender: Any?) { player.previousChapter() }
+    @objc func showChapters(_ sender: Any?) {
+        let win = NSApp.keyWindow ?? mainWindow.window
+        ChapterListController.toggle(player: player, in: win)
+    }
+
+    @objc func syncAllDevices(_ sender: Any?) { devices.syncAll() }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         migrateDefaults()
         // Holding Option at launch chooses another library (not while testing with GLIR_LIBRARY_ROOT).
@@ -204,6 +213,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         if env("GLIR_DEMO_CD") != nil { cdTour(base); return }
         if env("GLIR_DEMO_ALBUMS") != nil { albumsTour(base); return }
         if env("GLIR_DEMO_MINI") != nil { miniTour(base); return }
+        if env("GLIR_DEMO_M8") != nil { m8Tour(base); return }
         if env("GLIR_DEMO_M5") != nil { m5Tour(base); return }
         if env("GLIR_DEMO_PODCASTS") != nil { podcastTour(base); return }
         if env("GLIR_DEMO_SHARE") != nil { shareTour(base); return }
@@ -919,6 +929,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         guard store != nil else { return true }
         switch item.action {
+        case #selector(nextChapter(_:)), #selector(previousChapter(_:)), #selector(showChapters(_:)):
+            return !player.chapters.isEmpty
+        case #selector(syncAllDevices(_:)):
+            return devices.setUpDeviceCount > 0
         case #selector(undoAction(_:)):
             let u = activeUndo
             item.title = u.undoMenuItemTitle
@@ -1024,6 +1038,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             .separator(),
             convertMenu(w),
             item("Burn Playlist to Disc…", #selector(MainWindowController.burnPlaylist(_:)), target: w),
+            item("Sync All Devices", #selector(AppDelegate.syncAllDevices(_:)), "s", [.command, .option, .shift], target: self),
             .separator(),
             item("Get Info", #selector(MainWindowController.getInfo(_:)), "i", target: w),
             item("Show in Finder", #selector(MainWindowController.showInFinder(_:)), "r", [.command, .shift], target: w),
@@ -1084,6 +1099,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             item("Play/Pause", #selector(MainWindowController.playPause(_:)), "p", [.command, .control], target: w),   // ⌘P is Print; Space also plays/pauses
             item("Next Song", #selector(MainWindowController.nextTrack(_:)), arrowRight, target: w),
             item("Previous Song", #selector(MainWindowController.previousTrack(_:)), arrowLeft, target: w),
+            item("Next Chapter", #selector(AppDelegate.nextChapter(_:)), arrowRight, [.command, .option], target: self),
+            item("Previous Chapter", #selector(AppDelegate.previousChapter(_:)), arrowLeft, [.command, .option], target: self),
+            item("Chapters…", #selector(AppDelegate.showChapters(_:)), "c", [.command, .option], target: self),
             .separator(),
             item("Play Next", #selector(MainWindowController.playSelectionNext(_:)), "", target: w),
             item("Add to Up Next", #selector(MainWindowController.addSelectionToUpNext(_:)), "", target: w),

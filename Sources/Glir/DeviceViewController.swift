@@ -140,6 +140,17 @@ final class DeviceViewController: NSViewController {
     private let podsNone = NSButton(radioButtonWithTitle: "No podcasts", target: nil, action: nil)
     private let podsList = CheckList(title: "Shows")
     private let podsFolder = NSTextField(string: "")
+    private let convertCheck = NSButton(checkboxWithTitle: "Convert higher bit rate songs to", target: nil, action: nil)
+    private let convertRate = NSPopUpButton()
+    private let fillSource = NSPopUpButton()
+    private let fillReserve = NSTextField(string: "")
+    private let fillAuto = NSButton(checkboxWithTitle: "Also fill on every automatic sync", target: nil, action: nil)
+    private let fillButton = NSButton(title: "Autofill", target: nil, action: nil)
+    private let countsBack = NSButton(checkboxWithTitle: "Sync play counts back from the player (Rockbox scrobbler log)", target: nil, action: nil)
+    private let profileNameField = NSTextField(string: "")
+    private let syncAllButton = NSButton(title: "Sync All Devices", target: nil, action: nil)
+    private let queueLabel = NSTextField(labelWithString: "")
+    private let queueBar = NSProgressIndicator()
     private let manualLabel = NSTextField(labelWithString: "")
     private let manualClear = NSButton(title: "Clear", target: nil, action: nil)
     private let planLabel = NSTextField(labelWithString: "")
@@ -181,7 +192,10 @@ final class DeviceViewController: NSViewController {
         titles.orientation = .vertical
         titles.alignment = .leading
         titles.spacing = 2
-        let header = NSStackView(views: [icon, titles, NSView(), syncButton, ejectButton])
+        syncAllButton.bezelStyle = .rounded
+        syncAllButton.target = self
+        syncAllButton.action = #selector(syncAllClicked)
+        let header = NSStackView(views: [icon, titles, NSView(), syncAllButton, syncButton, ejectButton])
         header.orientation = .horizontal
         header.alignment = .centerY
         header.spacing = 12
@@ -277,6 +291,49 @@ final class DeviceViewController: NSViewController {
         podsRow.alignment = .top
         podsRow.spacing = 16
         podsList.heightAnchor.constraint(equalToConstant: 130).isActive = true
+        // --- options: conversion, autofill, play counts, profile name
+        let optHeading = NSTextField(labelWithString: "Options:")
+        optHeading.font = .boldSystemFont(ofSize: 12)
+        convertCheck.target = self; convertCheck.action = #selector(optionChanged(_:)); convertCheck.font = .systemFont(ofSize: 12)
+        convertRate.addItems(withTitles: DeviceSettings.convertChoices.map { "\($0) kbps MP3" })
+        convertRate.controlSize = .small; convertRate.font = .systemFont(ofSize: 11)
+        convertRate.target = self; convertRate.action = #selector(optionChanged(_:))
+        let convertRow = NSStackView(views: [convertCheck, convertRate])
+        convertRow.spacing = 6
+        let convertNote = NSTextField(wrappingLabelWithString: "Converted copies are kept in the Sync Cache (in your Glir folder), so later syncs are fast. Your library files aren't changed.")
+        convertNote.font = .systemFont(ofSize: 10); convertNote.textColor = .secondaryLabelColor
+        convertNote.preferredMaxLayoutWidth = 520
+        fillSource.addItems(withTitles: AutofillSource.allCases.map(\.title))
+        fillSource.controlSize = .small; fillSource.font = .systemFont(ofSize: 11)
+        fillSource.target = self; fillSource.action = #selector(optionChanged(_:))
+        fillReserve.controlSize = .small; fillReserve.font = .systemFont(ofSize: 11)
+        fillReserve.alignment = .right
+        fillReserve.widthAnchor.constraint(equalToConstant: 56).isActive = true
+        fillReserve.target = self; fillReserve.action = #selector(optionChanged(_:))
+        fillAuto.target = self; fillAuto.action = #selector(optionChanged(_:)); fillAuto.font = .systemFont(ofSize: 12)
+        fillButton.bezelStyle = .rounded; fillButton.controlSize = .small
+        fillButton.target = self; fillButton.action = #selector(autofillClicked)
+        let fillLabel = NSTextField(labelWithString: "Fill remaining space with:")
+        fillLabel.font = .systemFont(ofSize: 12)
+        let reserveLabel = NSTextField(labelWithString: "Keep free (MB):")
+        reserveLabel.font = .systemFont(ofSize: 11)
+        let fillRow = NSStackView(views: [fillLabel, fillSource, reserveLabel, fillReserve, fillButton])
+        fillRow.spacing = 8
+        countsBack.target = self; countsBack.action = #selector(optionChanged(_:)); countsBack.font = .systemFont(ofSize: 12)
+        profileNameField.controlSize = .small; profileNameField.font = .systemFont(ofSize: 11)
+        profileNameField.widthAnchor.constraint(equalToConstant: 200).isActive = true
+        profileNameField.target = self; profileNameField.action = #selector(optionChanged(_:))
+        let profLabel = NSTextField(labelWithString: "Player profile name:")
+        profLabel.font = .systemFont(ofSize: 11)
+        let profRow = NSStackView(views: [profLabel, profileNameField])
+        queueLabel.font = .systemFont(ofSize: 11); queueLabel.textColor = .secondaryLabelColor
+        queueBar.style = .bar; queueBar.isIndeterminate = false; queueBar.minValue = 0; queueBar.maxValue = 1
+        queueBar.widthAnchor.constraint(equalToConstant: 300).isActive = true
+        queueLabel.isHidden = true; queueBar.isHidden = true
+        let optBox = NSStackView(views: [optHeading, convertRow, convertNote, fillRow, fillAuto, countsBack, profRow, queueLabel, queueBar])
+        optBox.orientation = .vertical; optBox.alignment = .leading; optBox.spacing = 6
+        optBox.setCustomSpacing(10, after: convertNote)
+        optBox.setCustomSpacing(10, after: fillAuto)
         manualLabel.font = .systemFont(ofSize: 11)
         manualClear.bezelStyle = .rounded
         manualClear.controlSize = .small
@@ -296,6 +353,8 @@ final class DeviceViewController: NSViewController {
         settingsBox.addArrangedSubview(lists)
         settingsBox.addArrangedSubview(booksRow)
         settingsBox.addArrangedSubview(podsRow)
+        settingsBox.addArrangedSubview(optBox)
+        settingsBox.setCustomSpacing(12, after: optBox)
         settingsBox.setCustomSpacing(16, after: lists)
         settingsBox.setCustomSpacing(12, after: booksRow)
         settingsBox.setCustomSpacing(12, after: podsRow)
@@ -394,8 +453,11 @@ final class DeviceViewController: NSViewController {
         setupBox.isHidden = d.isSetUp
         settingsScroll?.isHidden = !d.isSetUp
         syncButton.isHidden = !d.isSetUp
+        syncAllButton.isHidden = devices.setUpDeviceCount < 2
         let busy = devices.syncingVolume == url
-        syncButton.title = busy ? "Cancel Sync" : "Sync"
+        let waiting = devices.queue.isQueued(url.path) && !busy
+        syncButton.title = busy ? "Cancel Sync" : (waiting ? "Waiting…" : "Sync")
+        syncButton.isEnabled = !waiting
         ejectButton.isEnabled = !busy
         if !d.isSetUp {
             if setupName.stringValue.isEmpty { setupName.stringValue = d.volumeName }
@@ -438,6 +500,24 @@ final class DeviceViewController: NSViewController {
             podsList.checked = s.podcastShows
             podsList.isEnabled = s.podcastScope == .selected
             if podsFolder.currentEditor() == nil { podsFolder.stringValue = s.podcastFolder ?? "" }
+            convertCheck.state = s.convertKbps != nil ? .on : .off
+            convertRate.selectItem(at: DeviceSettings.convertChoices.firstIndex(of: s.convertKbps ?? 128) ?? 0)
+            convertRate.isEnabled = s.convertKbps != nil
+            fillSource.selectItem(at: AutofillSource.allCases.firstIndex(of: s.autofill.source) ?? 0)
+            if fillReserve.currentEditor() == nil { fillReserve.stringValue = String(s.autofill.reserveMB) }
+            fillAuto.state = s.autofill.onAutoSync ? .on : .off
+            countsBack.state = s.syncPlayCountsBack ? .on : .off
+            if profileNameField.currentEditor() == nil { profileNameField.stringValue = s.profileName ?? "" }
+            profileNameField.placeholderString = DeviceProfile.named(d.identity?.profileId ?? "").displayName
+            fillButton.isEnabled = !busy
+            let q = devices.queue
+            let others = q.pending.count + (q.current == nil || q.current == url.path ? 0 : 1)
+            queueLabel.isHidden = q.isIdle || q.batchTotal < 2
+            queueBar.isHidden = queueLabel.isHidden
+            if !queueLabel.isHidden {
+                queueLabel.stringValue = "Sync queue: \(q.batchDone) of \(q.batchTotal) devices done" + (others > 0 ? ", \(others) waiting" : "")
+                queueBar.doubleValue = q.fraction(currentFraction: 0)
+            }
             manualLabel.stringValue = s.manualTrackIds.isEmpty
                 ? "Tip: drag songs onto the device in the sidebar to add them to it."
                 : "\(s.manualTrackIds.count) song\(s.manualTrackIds.count == 1 ? "" : "s") added by dragging (always synced)."
@@ -481,6 +561,10 @@ final class DeviceViewController: NSViewController {
                 if podFiles > 0 { what.append("\(podFiles) podcast episode\(podFiles == 1 ? "" : "s")") }
                 parts.append("copy " + what.joined(separator: " and ") + " (\(f.string(fromByteCount: plan.bytesToCopy)))")
             }
+            let fills = plan.copies.filter { plan.autofillIds.contains($0.track.id ?? -1) }.count
+            if fills > 0 { parts[parts.count - 1] += ", \(fills) of them autofill" }
+            let conv = plan.copies.filter { $0.convertKbps != nil }.count
+            if conv > 0 { parts[parts.count - 1] += ", \(conv) converted" }
             if !plan.deletions.isEmpty { parts.append("remove \(plan.deletions.count)") }
             planLabel.stringValue = "Next sync will " + parts.joined(separator: " and ") + "."
             if plan.bytesToCopy - plan.bytesToFree > d.freeBytes {
@@ -494,7 +578,10 @@ final class DeviceViewController: NSViewController {
               let done = n.userInfo?["done"] as? Int, let total = n.userInfo?["total"] as? Int else { return }
         syncButton.title = "Cancel Sync"
         ejectButton.isEnabled = false
-        planLabel.stringValue = "Syncing… \(done) of \(total): \(n.userInfo?["name"] as? String ?? "")"
+        let dev = (n.userInfo?["queueTotal"] as? Int).map { "device \(n.userInfo?["queueIndex"] as? Int ?? 1) of \($0), " } ?? ""
+        planLabel.stringValue = "Syncing… \(dev)\(done) of \(total): \(n.userInfo?["name"] as? String ?? "")"
+        if let f = n.userInfo?["queueFraction"] as? Double { queueBar.doubleValue = f; queueBar.isHidden = false; queueLabel.isHidden = false
+            queueLabel.stringValue = "Syncing \(dev)\(n.userInfo?["device"] as? String ?? "")" }
     }
 
     // MARK: Actions
@@ -548,6 +635,35 @@ final class DeviceViewController: NSViewController {
         let clean = raw.isEmpty ? nil : DeviceProfile.cleanFolder(raw)
         devices.updateSettings(url) { $0.podcastFolder = (clean == DeviceProfile.innioasisY2.podcastFolder) ? nil : clean }
         view.window?.makeFirstResponder(nil)
+        refresh()
+    }
+
+    @objc private func optionChanged(_ sender: Any?) {
+        guard let url = volume else { return }
+        let rate = DeviceSettings.convertChoices[max(0, convertRate.indexOfSelectedItem)]
+        let mb = Int(fillReserve.stringValue.trimmingCharacters(in: .whitespaces)) ?? 500
+        devices.updateSettings(url) { s in
+            s.convertKbps = self.convertCheck.state == .on ? rate : nil
+            s.autofill.source = AutofillSource.allCases[max(0, self.fillSource.indexOfSelectedItem)]
+            s.autofill.reserveMB = min(max(mb, 0), 100_000)
+            s.autofill.onAutoSync = self.fillAuto.state == .on
+            s.syncPlayCountsBack = self.countsBack.state == .on
+            let n = self.profileNameField.stringValue.trimmingCharacters(in: .whitespaces)
+            s.profileName = n.isEmpty ? nil : n
+        }
+        view.window?.makeFirstResponder(nil)
+        refresh()
+    }
+
+    @objc private func autofillClicked() {
+        guard let url = volume else { return }
+        optionChanged(nil)
+        devices.autofill(url)
+        refresh()
+    }
+
+    @objc private func syncAllClicked() {
+        devices.syncAll()
         refresh()
     }
 

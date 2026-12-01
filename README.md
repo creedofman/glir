@@ -17,6 +17,7 @@
 - **Internet radio:** RADIO in the sidebar: favorites, and the radio-browser.info directory (name/tag/country search, top clicked), custom streams (direct, PLS, M3U), ICY song titles in the display. `scripts/fake-icecast.py` is a localhost test station.
 - **Library:** brushed-metal window with a green "now playing" display and a sortable, striped track list. Includes search, ratings, play counts, checkboxes, and playlists you can reorder by dragging.
 - **Views (⌥⌘3 / ⌥⌘4 / ⌥⌘5):** a song list, an iTunes-style *Album List* (each album is a section with its cover beside its songs), or a *Grid* of covers. All three follow search and the selected playlist; covers are cached as thumbnails in `~/Music/Glir/Artwork Cache`.
+- **M4B chapters:** the chapter list (Nero `chpl` atom, or QuickTime chapter tracks via ffprobe) is read when an M4B/M4A plays. Next/Previous (buttons, MiniPlayer, Now Playing, media keys) skip chapters instead of files; Controls ▸ Next/Previous Chapter (⌥⌘→/←) and Chapters… (⌥⌘C) open a clickable list; the LCD shows the chapter title. The position is remembered by the audiobook bookmark.
 - **Audiobooks:** a separate *Audiobooks* library. Add them with File ▸ Add Audiobooks…, by dropping files on *Audiobooks*, or with *Mark as Audiobook*. M4B/M4A files are kept as they are (chapters intact); `.m4b` files and anything tagged *Audiobook* / *Spoken Word* are detected automatically. Playback remembers your place, and Controls ▸ Spoken Word Speed sets 0.75×–2× (audiobooks and podcasts).
 - **Podcasts:** a *Podcasts* page under LIBRARY. Subscribe… takes a feed address (`https://`, `feed://`, `itpc://`) or searches Apple's free podcast directory (lookup only). Per show: refresh every hour/day/week/manually (a background timer checks while Glir runs; conditional GET with ETag/Last-Modified, permanent redirects followed), download the newest N / all unplayed / manually, delete after played / a week after, episode order. Episodes download to `Media/Podcasts/<Show>/` and play as tracks that resume where you stopped and count as played at 95%; Play Next / Up Next work. Unplayed filter, OPML import/export. Device sync: all unplayed / selected shows / none, into a configurable folder (default `Podcasts`, may be nested such as `Audiobooks/Podcasts`); only unplayed downloaded episodes go on, played ones are removed at the next sync.
 - **Import:** drag in files or folders. Anything that isn't an MP3 (FLAC, AAC/M4A, WAV, AIFF, OGG, …) is converted with LAME (V0 by default). Files are copied into `~/Music/Glir/Media/Artist/Album/NN Title.mp3`.
@@ -30,6 +31,11 @@
   - Automatic or manual; the whole library, selected playlists/artists/albums/genres, or nothing.
   - Audiobooks separately: all, selected books, or none.
   - Drag songs onto the device; capacity bar; safe eject; rename the device.
+  - **Convert on sync:** per device, "Convert higher bit rate songs to 128/192/256 kbps MP3" (off by default). Conversions are cached in `~/Music/Glir/Sync Cache` (keyed by song, modification time and rate); plan and capacity numbers use the converted size. Library files are never changed.
+  - **Autofill:** per device, fill the remaining space with random / highest rated / least played / most recently added songs, keeping a chosen amount free. The Autofill button replaces the previous fill; optionally it also tops up on every automatic sync. Autofilled songs are flagged in the device manifest, so they are the first to be replaced.
+  - **Play counts back:** optional per device. Reads Rockbox's `.scrobbler.log` (`#AUDIOSCROBBLER/1.1`; listened entries only) and adds the plays to the library. Innioasis documents no play-count or scrobble log for the stock Y2 firmware, so this only does anything when the player runs Rockbox with its scrobbler enabled.
+  - **Players:** presets for Innioasis Y2, Rockbox (FLAC/OGG/Opus/M4A, `.m3u8` in `/Playlists`), generic USB/SD card (MP3, `.m3u`) and FiiO/HiBy (MP3/FLAC/M4A); the profile name is editable per device.
+  - **Several devices:** *File ▸ Sync All Devices* (⌥⇧⌘S) queues every set-up device and syncs them one after another with a combined progress bar; automatic syncs of devices that connect together queue the same way.
   - Glir only ever changes files it put on the device itself.
   - It strips macOS's hidden `._` files and won't silently overwrite a device that another library synced.
 
@@ -66,6 +72,7 @@ The build is ad-hoc signed for running on your own Mac.
 | Per-device sync settings | `~/Music/Glir/Devices/<device-id>.json` |
 | On each device | `/.glir/device.json` (identity), `/.glir/manifest.json` (every file Glir put there), `/.metadata_never_index` |
 | Settings | macOS preferences domain `local.alex.glir` |
+| Secrets (sharing password / web PIN, AcoustID key) | macOS Keychain, service `local.alex.glir` (older values are moved there from preferences on first launch) |
 
 Glir was briefly called *Crate*. On first launch it moves `~/Music/Crate` to `~/Music/Glir`, carries over its settings, and renames a device's `.crate` folder to `.glir` the next time it syncs.
 
@@ -108,7 +115,6 @@ The first time another app (Terminal, Script Editor) controls Glir, macOS asks f
 Not included: App Intents / Shortcuts actions (they need Xcode's App Intents metadata step, which a Swift Package build doesn't run) and a Notification Center widget (WidgetKit needs an app-extension bundle signed with a developer identity and an app group; ad-hoc builds can't load one). The optional menu-bar item stands in for the widget.
 
 ## Roadmap
-- Audiobooks: chapter list and chapter skipping inside M4B files
 - Gapless playback
 - Verified CD rips (AccurateRip)
 

@@ -8,6 +8,7 @@ extension Notification.Name {
     static let importFinished = Notification.Name("GlirImportFinished")
     static let playerStateChanged = Notification.Name("GlirPlayerStateChanged")
     static let playerTick = Notification.Name("GlirPlayerTick")
+    static let chaptersChanged = Notification.Name("GlirChaptersChanged")
     static let missingChanged = Notification.Name("GlirMissingChanged")
     static let housekeepingSettingsChanged = Notification.Name("GlirHousekeepingSettingsChanged")
 }

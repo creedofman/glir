@@ -400,7 +400,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSSplitV
         }
         if let t = player.currentTrack {
             lcd.line1 = t.title
-            lcd.line2 = [t.artist, t.album].filter { !$0.isEmpty }.joined(separator: " — ")
+            lcd.line2 = ([t.artist, t.album].filter { !$0.isEmpty } + (player.currentChapter.map { c in [ChapterLabel.text(c, player.currentChapterIndex, player.chapters.count)] } ?? [])).joined(separator: " — ")
             lcd.duration = player.duration
             lcd.elapsed = player.currentTime
             lcd.showsProgress = true

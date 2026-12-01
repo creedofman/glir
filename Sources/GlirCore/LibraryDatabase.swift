@@ -275,6 +275,14 @@ public final class LibraryDatabase: @unchecked Sendable {
         }
     }
 
+    /// Adds plays counted on a device; lastPlayed only moves forward.
+    public func addPlays(id: Int64, count: Int, lastPlayed: Date?) throws {
+        try dbQueue.write { db in
+            try db.execute(sql: "UPDATE track SET playCount = playCount + ?, lastPlayed = CASE WHEN ? IS NOT NULL AND (lastPlayed IS NULL OR lastPlayed < ?) THEN ? ELSE lastPlayed END WHERE id = ?",
+                           arguments: [count, lastPlayed, lastPlayed, lastPlayed, id])
+        }
+    }
+
     public func markSkipped(id: Int64, at date: Date = Date()) throws {
         try dbQueue.write { db in
             try db.execute(sql: "UPDATE track SET skipCount = skipCount + 1, lastSkipped = ? WHERE id = ?",

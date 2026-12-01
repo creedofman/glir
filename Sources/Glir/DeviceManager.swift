@@ -26,6 +26,7 @@ struct DeviceInfo {
     var profile: DeviceProfile {
         var p = DeviceProfile.named(identity?.profileId ?? "")
         if let f = settings.podcastFolder, !f.trimmingCharacters(in: .whitespaces).isEmpty { p.podcastFolder = DeviceProfile.cleanFolder(f, default: p.podcastFolder) }
+        if let n = settings.profileName?.trimmingCharacters(in: .whitespaces), !n.isEmpty { p.displayName = n }
         return p
     }
 }
@@ -37,8 +38,12 @@ final class DeviceManager: NSObject {
     private(set) var devices: [DeviceInfo] = []
     private(set) var syncingVolume: URL?
     private var engine: SyncEngine?
-    private var pendingSync: Set<URL> = []
+    /// Devices waiting to sync (one at a time), keyed by volume path.
+    private(set) var queue = SyncQueue()
+    private struct Queued { var automatic: Bool; var fill: AutofillMode? }
+    private var queued: [String: Queued] = [:]
     private(set) var lastError: String?
+    let transcodeCache = TranscodeCache.default
 
     init(store: LibraryStore) {
         self.store = store
@@ -72,9 +77,10 @@ final class DeviceManager: NSObject {
         // Test runs (GLIR_LIBRARY_ROOT set) see only the explicitly named test device, never real players.
         let env = ProcessInfo.processInfo.environment
         let testMode = env["GLIR_LIBRARY_ROOT"] != nil
-        let testDevice = env["GLIR_DEMO_DEVICE"].map { URL(fileURLWithPath: $0, isDirectory: true).standardizedFileURL.path }
+        // GLIR_DEMO_DEVICE may name several volumes, separated by commas
+        let testDevices = Set((env["GLIR_DEMO_DEVICE"] ?? "").split(separator: ",").map { URL(fileURLWithPath: String($0), isDirectory: true).standardizedFileURL.path })
         for url in urls {
-            if testMode && url.standardizedFileURL.path != testDevice { continue }
+            if testMode && !testDevices.contains(url.standardizedFileURL.path) { continue }
             guard let v = try? url.resourceValues(forKeys: Set(keys)) else { continue }
             if v.volumeIsRootFileSystem == true || v.volumeIsReadOnly == true { continue }
             let name = v.volumeName ?? url.lastPathComponent
@@ -93,6 +99,7 @@ final class DeviceManager: NSObject {
                 format: format))
         }
         devices = found.sorted { $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending }
+        for id in queue.pending where !devices.contains(where: { $0.volume.path == id }) { queue.remove(id); queued[id] = nil }
         NotificationCenter.default.post(name: .devicesChanged, object: self)
         // never auto-sync from a throwaway test library
         if autoSync && ProcessInfo.processInfo.environment["GLIR_LIBRARY_ROOT"] == nil {
@@ -151,11 +158,31 @@ final class DeviceManager: NSObject {
                                      podcasts: (try? store.db.podcastSyncInfo()) ?? [:])
     }
 
-    func plan(for d: DeviceInfo) -> SyncPlan {
+    /// The sync plan, including the songs Autofill keeps (or adds, per `fill`).
+    func plan(for d: DeviceInfo, fill: AutofillMode = .keep) -> SyncPlan {
         let (desired, lists) = selection(for: d)
-        return SyncPlanner.plan(desired: desired, playlists: lists, manifest: d.manifest, profile: d.profile,
-                                volume: d.volume, nestedBooks: d.settings.nestedBooks)
+        let kbps = d.settings.convertKbps
+        func make(_ tracks: [Track], _ fillIds: Set<Int64>) -> SyncPlan {
+            SyncPlanner.plan(desired: tracks, playlists: lists, manifest: d.manifest, profile: d.profile, volume: d.volume,
+                             nestedBooks: d.settings.nestedBooks, convertKbps: kbps, autofillIds: fillIds, cache: transcodeCache)
+        }
+        let existing = d.manifest.autofilledIds
+        if fill == .keep && existing.isEmpty { return make(desired, []) }
+        let base = make(desired, [])
+        let reserve = max(d.settings.autofill.reserveBytes, 80_000_000)   // never below the sync engine's own headroom
+        let budget = Autofiller.budget(freeBytes: d.freeBytes, bytesFreedByPlan: base.bytesToFree,
+                                       bytesNeededByPlan: base.bytesToCopy, reserveBytes: reserve)
+        let profile = d.profile
+        let chosen = Autofiller.choose(library: store.tracks, base: base.desired, existing: existing, mode: fill,
+                                       source: d.settings.autofill.source, budget: budget,
+                                       sizeOf: { Conversion.deviceSize($0, kbps: kbps, cache: self.transcodeCache) },
+                                       playable: { profile.supportsMusic($0) || Conversion.target($0, kbps: kbps) != nil },
+                                       seed: UInt64.random(in: 1...UInt64.max))
+        return make(desired + chosen, Set(chosen.compactMap(\.id)))
     }
+
+    /// Replaces the autofilled songs with a fresh selection and syncs.
+    func autofill(_ volume: URL) { sync(volume, fill: .replace) }
 
     /// Adds dragged songs to the device's manual list and syncs.
     func addManually(_ ids: [Int64], to volume: URL) {
@@ -169,8 +196,16 @@ final class DeviceManager: NSObject {
 
     var isSyncing: Bool { syncingVolume != nil }
 
-    func sync(_ volume: URL, automatic: Bool = false) {
+    /// Queues every set-up device (one syncs at a time). Devices owned by another library are skipped, not asked about.
+    func syncAll() {
+        for d in devices where d.isSetUp { sync(d.volume, automatic: true) }
+    }
+
+    var setUpDeviceCount: Int { devices.filter(\.isSetUp).count }
+
+    func sync(_ volume: URL, automatic: Bool = false, fill: AutofillMode? = nil) {
         guard let d = device(at: volume), d.isSetUp else { return }
+        if queue.isQueued(volume.path) { return }
         if d.manifest.belongsToAnotherLibrary(LibraryPaths.libraryID) {
             if automatic { return }   // never replace another library's music without asking
             let a = NSAlert()
@@ -181,9 +216,26 @@ final class DeviceManager: NSObject {
             a.alertStyle = .warning
             guard a.runModal() == .alertFirstButtonReturn else { return }
         }
-        if syncingVolume != nil { pendingSync.insert(volume); return }
-        if store.isImporting { pendingSync.insert(volume); retryLater(); return }
-        let plan = plan(for: d)
+        queued[volume.path] = Queued(automatic: automatic, fill: fill)
+        queue.enqueue([volume.path])
+        NotificationCenter.default.post(name: .devicesChanged, object: self)
+        startNextIfIdle()
+    }
+
+    private func startNextIfIdle() {
+        guard syncingVolume == nil, !queue.pending.isEmpty else { return }
+        if store.isImporting { retryLater(); return }
+        guard let key = queue.startNext() else { return }
+        let q = queued.removeValue(forKey: key) ?? Queued(automatic: false, fill: nil)
+        guard let d = devices.first(where: { $0.volume.path == key }) else {
+            queue.finishCurrent(error: "The device was disconnected.")
+            startNextIfIdle()
+            return
+        }
+        let volume = d.volume
+        var mode = q.fill ?? .keep
+        if q.fill == nil, q.automatic, d.settings.autofill.onAutoSync { mode = .topUp }
+        let plan = plan(for: d, fill: mode)
         let engine = SyncEngine()
         self.engine = engine
         syncingVolume = volume
@@ -191,16 +243,15 @@ final class DeviceManager: NSObject {
         NotificationCenter.default.post(name: .devicesChanged, object: self)
         let manifest = d.manifest, profile = d.profile, free = d.freeBytes, name = d.displayName
         let libraryID = LibraryPaths.libraryID
-        NotificationCenter.default.post(name: .syncProgress, object: self,
-                                        userInfo: ["done": 0, "total": 1, "name": "Preparing", "device": name])
+        let cache = transcodeCache
+        postProgress(done: 0, total: 1, name: "Preparing", device: name)
         Task.detached {
             var errorText: String?
             do {
                 try engine.run(plan, manifest: manifest, profile: profile, volume: volume,
-                               mediaRoot: LibraryPaths.media, availableBytes: free, libraryID: libraryID) { p in
+                               mediaRoot: LibraryPaths.media, availableBytes: free, libraryID: libraryID, cache: cache) { p in
                     DispatchQueue.main.async {
-                        NotificationCenter.default.post(name: .syncProgress, object: nil, userInfo:
-                            ["done": p.done, "total": p.total, "name": p.current, "device": name])
+                        MainActor.assumeIsolated { self.postProgress(done: p.done, total: p.total, name: p.current, device: name) }
                     }
                 }
             } catch {
@@ -210,23 +261,40 @@ final class DeviceManager: NSObject {
         }
     }
 
+    private func postProgress(done: Int, total: Int, name: String, device: String) {
+        var info: [String: Any] = ["done": done, "total": total, "name": name, "device": device]
+        if let pos = queue.position, pos.of > 1 {
+            info["queueIndex"] = pos.index; info["queueTotal"] = pos.of
+            info["queueFraction"] = queue.fraction(currentFraction: Double(done) / Double(max(total, 1)))
+        }
+        NotificationCenter.default.post(name: .syncProgress, object: nil, userInfo: info)
+    }
+
     private func retryLater() {
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
-            MainActor.assumeIsolated { self?.drainPending() }
+            MainActor.assumeIsolated { self?.startNextIfIdle() }
         }
     }
 
-    private func drainPending() {
-        guard let next = pendingSync.first else { return }
-        pendingSync.remove(next)
-        sync(next)
+    /// Adds plays the player logged (Rockbox `.scrobbler.log`) to the library.
+    private func importPlayCounts(_ volume: URL) {
+        guard let d = device(at: volume), d.settings.syncPlayCountsBack,
+              let entries = ScrobbleLog.read(volume: volume) else { return }
+        let r = ScrobbleLog.updates(entries: entries, cursor: d.settings.scrobbleCursor, library: store.tracks)
+        for u in r.updates { try? store.db.addPlays(id: u.trackId, count: u.plays, lastPlayed: u.lastPlayed) }
+        updateSettings(volume) { $0.scrobbleCursor = r.cursor }
+        if !r.updates.isEmpty { store.reloadTracks() }
     }
 
     private func finishSync(_ volume: URL, error: String?) {
         syncingVolume = nil
         engine = nil
         lastError = error
-        if error == nil { updateSettings(volume) { $0.lastSync = Date() } }
+        queue.finishCurrent(error: error)
+        if error == nil {
+            updateSettings(volume) { $0.lastSync = Date() }
+            importPlayCounts(volume)
+        }
         rescan()
         NotificationCenter.default.post(name: .syncFinished, object: self, userInfo: error.map { ["error": $0] } ?? [:])
         if let error, !error.contains("cancelled") {
@@ -235,10 +303,15 @@ final class DeviceManager: NSObject {
             a.informativeText = error
             a.runModal()
         }
-        drainPending()
+        startNextIfIdle()
     }
 
-    func cancelSync() { engine?.isCancelled = true }
+    /// Cancels the running sync and drops anything still waiting.
+    func cancelSync() {
+        for id in queue.pending { queue.remove(id) }
+        queued.removeAll()
+        engine?.isCancelled = true
+    }
 
     func eject(_ volume: URL) {
         guard syncingVolume != volume else { NSSound.beep(); return }

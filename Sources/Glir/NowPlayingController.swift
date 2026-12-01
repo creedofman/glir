@@ -207,7 +207,7 @@ final class NowPlayingController: NSWindowController, NSWindowDelegate {
         }
         titleLabel.stringValue = t.title
         artistLabel.stringValue = t.artist
-        albumLabel.stringValue = t.album
+        albumLabel.stringValue = ([t.album].filter { !$0.isEmpty } + (player.currentChapter.map { [ChapterLabel.text($0, player.currentChapterIndex, player.chapters.count)] } ?? [])).joined(separator: " — ")
         scrubber.duration = player.duration
         scrubber.elapsed = player.currentTime
         if shownId != t.id {

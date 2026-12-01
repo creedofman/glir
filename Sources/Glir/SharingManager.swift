@@ -29,8 +29,8 @@ enum SharePrefs {
         set { defaults.set(newValue, forKey: "shareName") }
     }
     static var password: String {
-        get { env["GLIR_SHARE_PASSWORD"] ?? defaults.string(forKey: "sharePassword") ?? "" }
-        set { defaults.set(newValue, forKey: "sharePassword") }
+        get { env["GLIR_SHARE_PASSWORD"] ?? Secrets.store.get(SecretKeys.sharePassword) ?? "" }
+        set { Secrets.store.set(newValue, for: SecretKeys.sharePassword) }
     }
     static var wholeLibrary: Bool {
         get { defaults.object(forKey: "shareWhole") as? Bool ?? true }

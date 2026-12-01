@@ -77,8 +77,8 @@ enum Prefs {
         set { UserDefaults.standard.set(newValue, forKey: "visualizerStyle") }
     }
     static var acoustIDKey: String {
-        get { UserDefaults.standard.string(forKey: "acoustIDKey") ?? "" }
-        set { UserDefaults.standard.set(newValue.trimmingCharacters(in: .whitespaces), forKey: "acoustIDKey") }
+        get { Secrets.store.get(SecretKeys.acoustID) ?? "" }
+        set { Secrets.store.set(newValue.trimmingCharacters(in: .whitespaces), for: SecretKeys.acoustID) }
     }
 }
 
@@ -407,4 +407,15 @@ final class CDManager: NSObject {
         change(s)
         changed(url)
     }
+}
+
+/// The app's secret store: the Keychain, or memory in throwaway test instances. Existing UserDefaults values
+/// are migrated on first use.
+enum Secrets {
+    static let store: SecretStore = {
+        if LibraryPaths.isTestMode { return InMemorySecretStore() }
+        let k = KeychainSecretStore()
+        SecretMigration.migrate(defaults: .standard, into: k)
+        return k
+    }()
 }

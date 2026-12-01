@@ -23,6 +23,8 @@ public struct DeviceProfile: Codable, Equatable {
     /// Where podcast episodes go (relative to the volume root; may be nested, e.g. "Audiobooks/Podcasts").
     /// Not assumed to be anything special on the player — configurable per device on the device page.
     public var podcastFolder: String = "Podcasts"
+    /// Playlist file extension: "m3u" or "m3u8" (UTF-8; Rockbox prefers m3u8).
+    public var playlistExtension: String = "m3u"
 
     public func supportsMusic(_ t: Track) -> Bool {
         musicFormats.contains(t.fileExtension.isEmpty ? "mp3" : t.fileExtension)
@@ -33,6 +35,24 @@ public struct DeviceProfile: Codable, Equatable {
         musicFolder: "Music", playlistFolder: "Music", artworkMaxPixels: 500, audiobookFolder: "Audiobooks",
         musicFormats: ["mp3"])
 
+    /// Rockbox (any target): plays FLAC/OGG/Opus/M4A too; UTF-8 .m3u8 playlists in /Playlists.
+    public static let rockbox = DeviceProfile(
+        id: "rockbox", displayName: "Rockbox player",
+        musicFolder: "Music", playlistFolder: "Playlists", artworkMaxPixels: 500, audiobookFolder: "Audiobooks",
+        musicFormats: ["mp3", "flac", "ogg", "opus", "m4a", "aac", "wav"], playlistExtension: "m3u8")
+
+    /// A plain USB player or SD card: MP3 in Music/, .m3u playlists beside the music.
+    public static let genericUSB = DeviceProfile(
+        id: "generic-usb", displayName: "Generic USB player / SD card",
+        musicFolder: "Music", playlistFolder: "Music", artworkMaxPixels: 500, audiobookFolder: "Audiobooks",
+        musicFormats: ["mp3"])
+
+    /// FiiO / HiBy style players: lossless and AAC are fine (DSD is never synced).
+    public static let fiioHiby = DeviceProfile(
+        id: "fiio-hiby", displayName: "FiiO / HiBy player",
+        musicFolder: "Music", playlistFolder: "Music", artworkMaxPixels: 800, audiobookFolder: "Audiobooks",
+        musicFormats: ["mp3", "flac", "m4a", "aac", "wav", "ogg"], playlistExtension: "m3u8")
+
     /// A folder setting made safe for FAT: each component sanitized, empty = the default.
     public static func cleanFolder(_ s: String?, default def: String = "Podcasts") -> String {
         let parts = (s ?? "").split(separator: "/").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty && $0 != "." && $0 != ".." }
@@ -41,7 +61,7 @@ public struct DeviceProfile: Codable, Equatable {
 
     /// Device path for a track. Music: `Music/Artist/Album/NN Title.mp3`.
     /// Audiobooks: `Audiobooks/Author/Book/NN Chapter.ext` (or `Author - Book/` when not nested).
-    public func devicePath(for t: Track, nestedBooks: Bool = true) -> String {
+    public func devicePath(for t: Track, nestedBooks: Bool = true, extensionOverride: String? = nil) -> String {
         if t.isPodcast {
             // Podcasts/<Show>/<date> <Episode>.ext — the date-prefixed library file name keeps episodes in order
             let name = (t.relativePath as NSString).lastPathComponent
@@ -52,7 +72,7 @@ public struct DeviceProfile: Codable, Equatable {
             let ext = t.fileExtension.isEmpty ? "mp3" : t.fileExtension
             return audiobookFolder + "/" + FileNaming.bookPath(for: t, ext: ext, nested: nestedBooks)
         }
-        return musicFolder + "/" + FileNaming.relativePath(for: t, ext: t.fileExtension.isEmpty ? "mp3" : t.fileExtension)
+        return musicFolder + "/" + FileNaming.relativePath(for: t, ext: extensionOverride ?? (t.fileExtension.isEmpty ? "mp3" : t.fileExtension))
     }
 
     /// Top-level folders Glir manages on the device.
@@ -62,7 +82,7 @@ public struct DeviceProfile: Codable, Equatable {
         return out
     }
 
-    public static let all: [DeviceProfile] = [.innioasisY2]
+    public static let all: [DeviceProfile] = [.innioasisY2, .rockbox, .genericUSB, .fiioHiby]
     public static func named(_ id: String) -> DeviceProfile { all.first { $0.id == id } ?? .innioasisY2 }
 }
 
@@ -182,13 +202,25 @@ public struct DeviceSettings: Codable, Equatable {
     public var podcastShows: Set<String> = []
     /// Overrides the profile's podcast folder when set.
     public var podcastFolder: String?
+    /// Convert songs above this bit rate (kbps) to MP3 at this rate while syncing; nil = off (128, 192 or 256).
+    public var convertKbps: Int?
+    public var autofill = AutofillSettings()
+    /// Import play counts from the player's scrobble log after a sync.
+    public var syncPlayCountsBack = false
+    /// How many scrobble-log entries were already imported.
+    public var scrobbleCursor = 0
+    /// The user's own name for this device's player profile (nil = the preset's name).
+    public var profileName: String?
     public init() {}
+
+    public static let convertChoices = [128, 192, 256]
 
     public static func albumKey(_ t: Track) -> String { GlirCore.albumKey(t) }
 
     enum CodingKeys: String, CodingKey {
         case autoSync, scope, onlyChecked, playlistIds, artists, albums, genres, manualTrackIds, lastSync
         case audiobookScope, books, nestedBooks, podcastScope, podcastShows, podcastFolder
+        case convertKbps, autofill, syncPlayCountsBack, scrobbleCursor, profileName
     }
 
     /// Tolerant decoding so settings saved by older versions keep working.
@@ -209,6 +241,11 @@ public struct DeviceSettings: Codable, Equatable {
         podcastScope = try c.decodeIfPresent(SyncScope.self, forKey: .podcastScope) ?? .nothing
         podcastShows = try c.decodeIfPresent(Set<String>.self, forKey: .podcastShows) ?? []
         podcastFolder = try c.decodeIfPresent(String.self, forKey: .podcastFolder)
+        convertKbps = try c.decodeIfPresent(Int.self, forKey: .convertKbps)
+        autofill = try c.decodeIfPresent(AutofillSettings.self, forKey: .autofill) ?? AutofillSettings()
+        syncPlayCountsBack = try c.decodeIfPresent(Bool.self, forKey: .syncPlayCountsBack) ?? false
+        scrobbleCursor = try c.decodeIfPresent(Int.self, forKey: .scrobbleCursor) ?? 0
+        profileName = try c.decodeIfPresent(String.self, forKey: .profileName)
     }
 }
 
@@ -220,6 +257,10 @@ public struct SyncManifest: Codable, Equatable {
         public var sourceSize: Int64
         public var sourceModified: Date
         public var deviceSize: Int64
+        /// "mp3-128" when Glir converted the song for this device; nil for a plain copy.
+        public var variant: String? = nil
+        /// Put there by Autofill (can be replaced by the next fill).
+        public var autofill: Bool? = nil
     }
     public var tracks: [String: Entry] = [:]   // key = track id
     public var playlists: [String] = []        // relative paths of .m3u files Glir wrote
@@ -233,6 +274,8 @@ public struct SyncManifest: Codable, Equatable {
     }
 
     public var bytesOnDevice: Int64 { tracks.values.reduce(0) { $0 + $1.deviceSize } }
+    public var autofilledIds: Set<Int64> { Set(tracks.filter { $0.value.autofill == true }.compactMap { Int64($0.key) }) }
+    public var autofilledBytes: Int64 { tracks.values.filter { $0.autofill == true }.reduce(0) { $0 + $1.deviceSize } }
 
     static func url(_ root: URL) -> URL { DeviceIdentity.metaFolder(root).appendingPathComponent("manifest.json") }
 
@@ -273,7 +316,13 @@ public struct PlaylistContent {
 }
 
 public struct SyncPlan {
-    public struct Copy { public var track: Track; public var path: String }
+    public struct Copy {
+        public var track: Track; public var path: String
+        /// Re-encode to MP3 at this bit rate (from the Sync Cache) instead of copying.
+        public var convertKbps: Int? = nil
+    }
+    /// Tracks in this plan that were chosen by Autofill.
+    public var autofillIds: Set<Int64> = []
     public var copies: [Copy] = []
     public var deletions: [String] = []          // device-relative paths (manifest-owned only)
     public var deletedTrackKeys: [String] = []
@@ -287,6 +336,24 @@ public struct SyncPlan {
     public var unsupported: [Track] = []
 
     public var isEmpty: Bool { copies.isEmpty && deletions.isEmpty }
+}
+
+public enum Conversion {
+    /// The bit rate this track would be converted to, or nil when it stays as it is.
+    public static func target(_ t: Track, kbps: Int?) -> Int? {
+        guard let k = kbps, !t.isSpoken, t.bitrate > k else { return nil }
+        return k
+    }
+    public static func variant(_ t: Track, kbps: Int?) -> String? { target(t, kbps: kbps).map { "mp3-\($0)" } }
+    /// Size of the converted file: the cached one if it exists, else duration × rate (CBR).
+    public static func estimatedSize(_ t: Track, kbps: Int, cache: TranscodeCache?) -> Int64 {
+        if let n = cache?.cachedSize(for: t, kbps: kbps) { return n }
+        return Int64(t.duration * Double(kbps) * 125) + 4_000
+    }
+    /// What this track will occupy on the device.
+    public static func deviceSize(_ t: Track, kbps: Int?, cache: TranscodeCache?) -> Int64 {
+        target(t, kbps: kbps).map { estimatedSize(t, kbps: $0, cache: cache) } ?? t.fileSize
+    }
 }
 
 public enum SyncPlanner {
@@ -351,11 +418,15 @@ public enum SyncPlanner {
     }
 
     public static func plan(desired: [Track], playlists: [PlaylistContent], manifest: SyncManifest,
-                            profile: DeviceProfile, volume root: URL, nestedBooks: Bool = true) -> SyncPlan {
+                            profile: DeviceProfile, volume root: URL, nestedBooks: Bool = true,
+                            convertKbps: Int? = nil, autofillIds: Set<Int64> = [], cache: TranscodeCache? = nil) -> SyncPlan {
         let fm = FileManager.default
         var plan = SyncPlan()
-        plan.unsupported = desired.filter { !$0.isSpoken && !profile.supportsMusic($0) }
-        let desired = desired.filter { $0.isSpoken || profile.supportsMusic($0) }
+        plan.autofillIds = autofillIds
+        // A format the player can't play is fine when it gets converted to MP3 anyway.
+        func playable(_ t: Track) -> Bool { t.isSpoken || profile.supportsMusic(t) || Conversion.target(t, kbps: convertKbps) != nil }
+        plan.unsupported = desired.filter { !playable($0) }
+        let desired = desired.filter(playable)
         let playable = Set(desired.compactMap(\.id))
         let playlists = playlists.map { PlaylistContent(name: $0.name, trackIds: $0.trackIds.filter { playable.contains($0) }) }
         plan.desired = desired
@@ -373,9 +444,11 @@ public enum SyncPlanner {
         var needsCopy: [Track] = []
         for t in ordered {
             guard let id = t.id else { continue }
-            let want = profile.devicePath(for: t, nestedBooks: nestedBooks)
+            let conv = Conversion.target(t, kbps: convertKbps)
+            let want = profile.devicePath(for: t, nestedBooks: nestedBooks, extensionOverride: conv == nil ? nil : "mp3")
             if let e = manifest.tracks[String(id)],
                sameBase(e.path, want),
+               e.variant == Conversion.variant(t, kbps: convertKbps),
                e.sourceSize == t.fileSize,
                abs(e.sourceModified.timeIntervalSince(t.dateModified)) < 1,
                fm.fileExists(atPath: root.appendingPathComponent(e.path).path) {
@@ -388,7 +461,8 @@ public enum SyncPlanner {
         }
         for t in needsCopy {
             let id = t.id!
-            let base = profile.devicePath(for: t, nestedBooks: nestedBooks)
+            let conv = Conversion.target(t, kbps: convertKbps)
+            let base = profile.devicePath(for: t, nestedBooks: nestedBooks, extensionOverride: conv == nil ? nil : "mp3")
             let path = FileNaming.unique(base) { candidate in
                 let l = candidate.lowercased()
                 // taken in this plan, or an existing file Glir didn't put there (never overwrite those)
@@ -396,8 +470,8 @@ public enum SyncPlanner {
             }
             taken.insert(path.lowercased())
             plan.assignedPaths[id] = path
-            plan.copies.append(.init(track: t, path: path))
-            plan.bytesToCopy += t.fileSize
+            plan.copies.append(.init(track: t, path: path, convertKbps: conv))
+            plan.bytesToCopy += Conversion.deviceSize(t, kbps: convertKbps, cache: cache)
         }
         // Manifest entries not kept as-is: the track left the device, changed, or moved.
         let copying = Set(plan.copies.compactMap(\.track.id))
@@ -448,7 +522,7 @@ public final class SyncEngine: @unchecked Sendable {
     @discardableResult
     public func run(_ plan: SyncPlan, manifest start: SyncManifest, profile: DeviceProfile,
                     volume root: URL, mediaRoot: URL, availableBytes: Int64?, libraryID: String? = nil,
-                    progress: (SyncProgress) -> Void) throws -> SyncManifest {
+                    cache: TranscodeCache? = nil, progress: (SyncProgress) -> Void) throws -> SyncManifest {
         let fm = FileManager.default
         var manifest = start
         if let libraryID { manifest.libraryId = libraryID }
@@ -484,10 +558,15 @@ public final class SyncEngine: @unchecked Sendable {
             try fm.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
             let tmp = dest.deletingLastPathComponent().appendingPathComponent(".glir-" + UUID().uuidString + ".tmp")
             var written: Int64
-            if src.pathExtension.lowercased() == "mp3" {
+            var audio = src
+            if let k = c.convertKbps {
+                progress(SyncProgress(done: done, total: total, current: "Converting " + c.track.title))
+                audio = try (cache ?? TranscodeCache.default).ensure(track: c.track, kbps: k, mediaRoot: mediaRoot)
+            }
+            if audio.pathExtension.lowercased() == "mp3" {
                 // re-tag for the device: library metadata, small baseline art, ID3v2.3
-                let data = try Data(contentsOf: src)
-                let art = ID3Reader.read(url: src)?.artwork.flatMap { ArtworkResizer.deviceJPEG($0, maxPixels: profile.artworkMaxPixels) }
+                let data = try Data(contentsOf: audio)
+                let art = (ID3Reader.read(url: src)?.artwork ?? ID3Reader.read(url: audio)?.artwork).flatMap { ArtworkResizer.deviceJPEG($0, maxPixels: profile.artworkMaxPixels) }
                 var out = ID3Writer.build(c.track.makeTag(artwork: art), padding: 256)
                 out.append(ID3Writer.stripTags(data))
                 try out.write(to: tmp)
@@ -502,9 +581,17 @@ public final class SyncEngine: @unchecked Sendable {
             try fm.moveItem(at: tmp, to: dest)
             AppleDouble.remove(for: dest)
             manifest.tracks[String(c.track.id!)] = .init(path: c.path, sourceSize: c.track.fileSize,
-                                                          sourceModified: c.track.dateModified, deviceSize: written)
+                                                          sourceModified: c.track.dateModified, deviceSize: written,
+                                                          variant: c.convertKbps.map { "mp3-\($0)" })
             done += 1
             if i % 20 == 19 { try manifest.write(volume: root) }
+        }
+
+        // autofill flags follow the plan (a song moved into the normal selection stops being "replaceable")
+        for (id, _) in plan.assignedPaths {
+            guard var e = manifest.tracks[String(id)] else { continue }
+            e.autofill = plan.autofillIds.contains(id) ? true : nil
+            manifest.tracks[String(id)] = e
         }
 
         // 3. playlists
@@ -517,7 +604,7 @@ public final class SyncEngine: @unchecked Sendable {
             var n = 2
             while usedNames.contains(name.lowercased()) { name = FileNaming.sanitize(pl.name, maxLength: 56) + " \(n)"; n += 1 }
             usedNames.insert(name.lowercased())
-            let rel = (profile.playlistFolder.isEmpty ? "" : profile.playlistFolder + "/") + name + ".m3u"
+            let rel = (profile.playlistFolder.isEmpty ? "" : profile.playlistFolder + "/") + name + "." + profile.playlistExtension
             let tracksById = Dictionary(uniqueKeysWithValues: plan.desired.compactMap { t in t.id.map { ($0, t) } })
             let body = M3U.render(entries: pl.trackIds.compactMap { id -> (Track, String)? in
                 guard let t = tracksById[id], let path = manifest.tracks[String(id)]?.path else { return nil }

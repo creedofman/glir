@@ -104,6 +104,58 @@ final class PlayerController: NSObject {
         if entries.indices.contains(curEntry), entries[curEntry].total > 0 { return Double(entries[curEntry].total) / AudioStream.sampleRate }
         return currentTrack?.duration ?? 0
     }
+    // MARK: Chapters (M4B/M4A)
+
+    /// Chapters of the file that's playing (empty when it has none).
+    private(set) var chapters: [Chapter] = []
+    private var chapterToken = 0
+    private var chapterCache: [Int64: [Chapter]] = [:]
+    var currentChapterIndex: Int? { ChapterList.index(at: currentTime, in: chapters) }
+    var currentChapter: Chapter? { currentChapterIndex.map { chapters[$0] } }
+
+    private func loadChapters(for t: Track) {
+        chapterToken += 1
+        let token = chapterToken
+        guard let id = t.id, ["m4b", "m4a"].contains(t.fileExtension) else { chapters = []; return }
+        if let c = chapterCache[id] { chapters = c; return }
+        chapters = []
+        let url = store.url(for: t), dur = t.duration
+        DispatchQueue.global(qos: .userInitiated).async {
+            let ch = ChapterReader.read(url: url, duration: dur)
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    self.chapterCache[id] = ch
+                    guard token == self.chapterToken, self.currentId == id else { return }
+                    self.chapters = ch
+                    NotificationCenter.default.post(name: .chaptersChanged, object: self)
+                    self.stateChanged()
+                }
+            }
+        }
+    }
+
+    func jumpToChapter(_ i: Int) {
+        guard chapters.indices.contains(i) else { return }
+        seek(toSeconds: chapters[i].start)
+        saveBookmark()   // the position (and so the chapter) is remembered like any audiobook position
+    }
+
+    /// Skips to the next chapter; false when the file has none (or this is the last), so the caller moves to the next file.
+    @discardableResult
+    func nextChapter() -> Bool {
+        guard let t = ChapterList.next(after: currentTime, in: chapters) else { return false }
+        seek(toSeconds: t); saveBookmark(); return true
+    }
+
+    /// Restarts the chapter, or goes to the one before it; false at the very start of the first chapter.
+    @discardableResult
+    func previousChapter() -> Bool {
+        guard let i = currentChapterIndex else { return false }
+        if i == 0, currentTime - chapters[0].start <= 3 { return false }
+        guard let t = ChapterList.previous(before: currentTime, in: chapters) else { return false }
+        seek(toSeconds: t); saveBookmark(); return true
+    }
+
     var upNextTracks: [Track] { upNext.ids.compactMap { store.tracksById[$0] } }
 
     init(store: LibraryStore) {
@@ -227,11 +279,13 @@ final class PlayerController: NSObject {
     }
 
     func next() {
+        if nextChapter() { return }
         guard let p = peekNext(manual: true) else { return }
         begin(p.id, source: p.source, queueIndex: p.queueIndex, countSkip: true)
     }
 
     func previous() {
+        if previousChapter() { return }
         if currentTime > 3 { seek(toSeconds: 0); return }
         if let id = history.pop() {
             begin(id, source: .history, queueIndex: index, countSkip: false, pushHistory: false)
@@ -247,6 +301,7 @@ final class PlayerController: NSObject {
         engine.pause()
         isPlaying = false
         currentId = nil
+        chapters = []
         loadedId = nil
         index = -1
         queue = []
@@ -365,6 +420,7 @@ final class PlayerController: NSObject {
         consume(source, id: id, queueIndex: qi)
         currentId = id
         loadedId = id
+        loadChapters(for: t)
         var startSec = 0.0
         if t.remembersPosition, t.bookmark > 5, t.duration <= 0 || t.bookmark < t.duration - 15 { startSec = t.bookmark }
         let slot = makeSlot(t, stream: stream, source: .manual, queueIndex: qi, fade: 0)
