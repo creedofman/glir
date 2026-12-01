@@ -18,7 +18,19 @@ final class LibraryStore {
     let editor: LibraryEditor
     private(set) var tracks: [Track] = []
     private(set) var tracksById: [Int64: Track] = [:]
+    /// Ratings set on whole albums, by `albumKey`.
+    private(set) var albumRatings: [String: Int] = [:]
     private(set) var playlists: [Playlist] = []
+    /// Track ids of every playlist (smart lists evaluated, folders combined); rebuilt lazily after any change.
+    private var resolvedCache: [Int64: [Int64]]?
+    let viewOptions: ViewOptionsStore = {
+        if LibraryPaths.isTestMode {
+            let d = UserDefaults(suiteName: "local.alex.glir.test-viewoptions")!
+            d.removePersistentDomain(forName: "local.alex.glir.test-viewoptions")
+            return ViewOptionsStore(defaults: d)
+        }
+        return ViewOptionsStore()
+    }()
     private(set) var isImporting = false
     private var pendingImports: [([URL], Int64?, ImportKind)] = []
 
@@ -34,19 +46,46 @@ final class LibraryStore {
     func reloadTracks() {
         tracks = (try? db.allTracks()) ?? []
         tracksById = Dictionary(uniqueKeysWithValues: tracks.compactMap { t in t.id.map { ($0, t) } })
+        albumRatings = (try? db.albumRatings()) ?? [:]
+        resolvedCache = nil
+        NotificationCenter.default.post(name: .libraryChanged, object: self)
+    }
+
+    /// Rating shown for an album: its own, else the average of its songs' ratings.
+    func albumRating(key: String, tracks: [Track]) -> AlbumRating.Value {
+        AlbumRating.effective(stored: albumRatings[key], tracks: tracks)
+    }
+
+    func setAlbumRating(_ rating: Int, key: String) {
+        try? db.setAlbumRating(key, rating)
+        albumRatings[key] = rating > 0 ? rating : nil
         NotificationCenter.default.post(name: .libraryChanged, object: self)
     }
 
     func reloadPlaylists() {
         playlists = (try? db.allPlaylists()) ?? []
+        resolvedCache = nil
         NotificationCenter.default.post(name: .playlistsChanged, object: self)
     }
 
     func url(for t: Track) -> URL { LibraryPaths.media.appendingPathComponent(t.relativePath) }
 
-    func tracks(inPlaylist id: Int64) -> [Track] {
-        ((try? db.trackIds(inPlaylist: id)) ?? []).compactMap { tracksById[$0] }
+    /// Contents of a playlist of any kind: stored order, smart-rule matches, or a folder's combined children.
+    func trackIds(inPlaylist id: Int64) -> [Int64] {
+        if resolvedCache == nil {
+            let manual = (try? db.allPlaylistContents()) ?? [:]
+            resolvedCache = PlaylistResolver.resolve(playlists: playlists, manual: manual, tracks: tracks)
+        }
+        return resolvedCache?[id] ?? []
     }
+
+    func tracks(inPlaylist id: Int64) -> [Track] {
+        trackIds(inPlaylist: id).compactMap { tracksById[$0] }
+    }
+
+    /// Playlists songs can be added to by hand.
+    var manualPlaylists: [Playlist] { playlists.filter { !$0.isFolder && !$0.isSmart } }
+    func playlist(_ id: Int64) -> Playlist? { playlists.first { $0.id == id } }
 
     // MARK: Editing
 
@@ -80,6 +119,7 @@ final class LibraryStore {
         if var t = tracksById[id] {
             t.playCount += 1; t.lastPlayed = Date()
             tracksById[id] = t
+            resolvedCache = nil
             if let i = tracks.firstIndex(where: { $0.id == id }) { tracks[i] = t }
             NotificationCenter.default.post(name: .libraryChanged, object: self)
         }
@@ -90,6 +130,7 @@ final class LibraryStore {
         if var t = tracksById[id] {
             t.skipCount += 1; t.lastSkipped = Date()
             tracksById[id] = t
+            resolvedCache = nil
             if let i = tracks.firstIndex(where: { $0.id == id }) { tracks[i] = t }
             NotificationCenter.default.post(name: .libraryChanged, object: self)
         }
@@ -206,6 +247,46 @@ final class LibraryStore {
         return "\(base) \(n)"
     }
 
+    @discardableResult
+    func createFolder(name: String = "untitled folder", parentId: Int64? = nil) -> Playlist? {
+        let p = try? db.createFolder(name: uniquePlaylistName(name), parentId: parentId)
+        reloadPlaylists()
+        return p
+    }
+
+    @discardableResult
+    func createSmartPlaylist(name: String, smart: SmartPlaylist, parentId: Int64? = nil) -> Playlist? {
+        guard let p = try? db.createSmartPlaylist(name: uniquePlaylistName(name), smart: smart, parentId: parentId) else { return nil }
+        freezeIfNeeded(p.id!, smart)
+        reloadPlaylists()
+        return p
+    }
+
+    func updateSmartPlaylist(_ id: Int64, name: String, smart: SmartPlaylist) {
+        try? db.updateSmartPlaylist(id: id, smart: smart)
+        if let p = playlist(id), p.name != name { try? db.renamePlaylist(id: id, to: name) }
+        freezeIfNeeded(id, smart)
+        reloadPlaylists()
+    }
+
+    /// A smart playlist that isn't "live updating" keeps the songs it matched when it was saved.
+    private func freezeIfNeeded(_ id: Int64, _ smart: SmartPlaylist) {
+        guard !smart.liveUpdating else { return }
+        var rng = SystemRandomNumberGenerator()
+        let manual = (try? db.allPlaylistContents()) ?? [:]
+        let all = (try? db.allPlaylists()) ?? []
+        let ctx = SmartContext { pid in Set(PlaylistResolver.resolve(playlists: all, manual: manual, tracks: self.tracks)[pid] ?? []) }
+        let ids = SmartEvaluator.evaluate(smart, tracks: tracks, context: ctx, using: &rng).compactMap(\.id)
+        try? db.setTracks(ids, inPlaylist: id)
+    }
+
+    @discardableResult
+    func movePlaylist(_ id: Int64, toParent parent: Int64?) -> Bool {
+        let ok = (try? db.movePlaylist(id: id, toParent: parent)) ?? false
+        if ok { reloadPlaylists() }
+        return ok
+    }
+
     func renamePlaylist(_ id: Int64, to name: String) {
         try? db.renamePlaylist(id: id, to: name)
         reloadPlaylists()
@@ -213,16 +294,20 @@ final class LibraryStore {
 
     func deletePlaylist(_ id: Int64) {
         try? db.deletePlaylist(id: id)
+        viewOptions.remove(source: ViewOptionsStore.sourceKey(playlist: id))
         reloadPlaylists()
     }
 
     func add(_ ids: [Int64], toPlaylist pid: Int64) {
+        guard let p = playlist(pid), !p.isFolder, !p.isSmart else { return }
         try? db.addTracks(ids, toPlaylist: pid)
+        resolvedCache = nil
         NotificationCenter.default.post(name: .playlistsChanged, object: self, userInfo: ["contents": pid])
     }
 
     func setTracks(_ ids: [Int64], inPlaylist pid: Int64) {
         try? db.setTracks(ids, inPlaylist: pid)
+        resolvedCache = nil
         NotificationCenter.default.post(name: .playlistsChanged, object: self, userInfo: ["contents": pid])
     }
 

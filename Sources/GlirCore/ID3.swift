@@ -16,6 +16,14 @@ public struct ID3Tag: Equatable {
     public var discNumber: Int?
     public var discCount: Int?
     public var compilation: Bool = false
+    public var sortTitle: String?
+    public var sortArtist: String?
+    public var sortAlbumArtist: String?
+    public var sortAlbum: String?
+    public var sortComposer: String?
+    public var grouping: String?
+    public var bpm: Int?
+    public var lyrics: String?
     public var artwork: Data?
     public var artworkMIME: String?
 
@@ -69,6 +77,7 @@ public enum ID3Reader {
     static let v22Map: [String: String] = [
         "TT2": "TIT2", "TP1": "TPE1", "TP2": "TPE2", "TAL": "TALB", "TCO": "TCON", "TCM": "TCOM",
         "TYE": "TYER", "TRK": "TRCK", "TPA": "TPOS", "COM": "COMM", "PIC": "PIC", "TCP": "TCMP",
+        "TST": "TSOT", "TSP": "TSOP", "TS2": "TSO2", "TSA": "TSOA", "TSC": "TSOC", "TT1": "TIT1", "TBP": "TBPM", "ULT": "USLT",
     ]
 
     /// Splits a tag body into (frame id, payload). v2.2 ids are mapped to v2.3 names; v2.4 frame
@@ -144,6 +153,14 @@ public enum ID3Reader {
             case "TRCK": (tag.trackNumber, tag.trackCount) = numberPair(text(data))
             case "TPOS": (tag.discNumber, tag.discCount) = numberPair(text(data))
             case "TCMP": tag.compilation = (text(data) ?? "") == "1"
+            case "TSOT": tag.sortTitle = text(data)
+            case "TSOP": tag.sortArtist = text(data)
+            case "TSO2": tag.sortAlbumArtist = text(data)
+            case "TSOA": tag.sortAlbum = text(data)
+            case "TSOC": tag.sortComposer = text(data)
+            case "TIT1": tag.grouping = text(data)
+            case "TBPM": tag.bpm = text(data).flatMap { Int($0.split(separator: ".").first ?? "") }
+            case "USLT": if tag.lyrics == nil, let l = lyricsFrame(data) { tag.lyrics = l }
             case "COMM": if let c = commentFrame(data) { comments.append(c) }
             case "APIC": if let p = apicFrame(data) { pictures.append(p) }
             case "PIC":  if let p = picV22Frame(data) { pictures.append(p) }
@@ -217,6 +234,15 @@ public enum ID3Reader {
         let text = decode(rest, encoding: enc).trimmingCharacters(in: CharacterSet(charactersIn: "\0").union(.whitespacesAndNewlines))
         guard !text.isEmpty else { return nil }
         return (decode(desc, encoding: enc), text)
+    }
+
+    /// USLT: encoding, language, descriptor, text.
+    static func lyricsFrame(_ d: [UInt8]) -> String? {
+        guard d.count > 4 else { return nil }
+        let enc = d[0]
+        let (_, rest) = splitTerminated(d[4...], encoding: enc)
+        let t = decode(rest, encoding: enc).trimmingCharacters(in: CharacterSet(charactersIn: "\0").union(.whitespacesAndNewlines))
+        return t.isEmpty ? nil : t
     }
 
     static func apicFrame(_ d: [UInt8]) -> (UInt8, String, Data)? {
@@ -294,7 +320,8 @@ public enum ID3Writer {
 
     /// Frames Glir writes itself; everything else in an existing tag is carried over on edit.
     static let managedFrames: Set<String> = ["TIT2", "TPE1", "TPE2", "TALB", "TCON", "TCOM", "TYER", "TDRC", "TDAT",
-                                             "TIME", "TORY", "TDOR", "TRCK", "TPOS", "TCMP", "APIC", "PIC"]
+                                             "TIME", "TORY", "TDOR", "TRCK", "TPOS", "TCMP", "APIC", "PIC",
+                                             "TSOT", "TSOP", "TSO2", "TSOA", "TSOC", "TIT1", "TBPM", "USLT"]
 
     /// Rewrites the tag of an MP3 in place, keeping frames Glir doesn't manage
     /// (lyrics, ReplayGain, sort orders, MusicBrainz ids, play counters, named comments, …).
@@ -365,6 +392,22 @@ public enum ID3Writer {
         add("TRCK", pair(tag.trackNumber, tag.trackCount))
         add("TPOS", pair(tag.discNumber, tag.discCount))
         if tag.compilation { add("TCMP", "1") }
+        add("TSOT", tag.sortTitle); add("TSOP", tag.sortArtist); add("TSO2", tag.sortAlbumArtist)
+        add("TSOA", tag.sortAlbum); add("TSOC", tag.sortComposer)
+        add("TIT1", tag.grouping)
+        add("TBPM", tag.bpm.map(String.init))
+        if let l = tag.lyrics, !l.isEmpty {
+            var d = Data()
+            if isASCII(l) {
+                d.append(0); d.append(contentsOf: Array("eng".utf8)); d.append(0)
+                d.append(contentsOf: Array(l.utf8))
+            } else {
+                d.append(1); d.append(contentsOf: Array("eng".utf8))
+                d.append(contentsOf: [0xFF, 0xFE, 0, 0])
+                d.append(utf16LEWithBOM(l))
+            }
+            frames.append(frame("USLT", d))
+        }
         if let c = tag.comment, !c.isEmpty {
             var d = Data()
             if isASCII(c) {

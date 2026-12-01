@@ -14,9 +14,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSSplitV
     let deviceView: DeviceViewController
     let albumList = AlbumListController()
     let albumGrid = AlbumGridController()
+    let browseViews = BrowseKind.allCases.map { BrowseController(kind: $0) }
+    let columnBrowser = ColumnBrowserController()
+    private let listSplit = NSSplitView()
+    private(set) var columnBrowserVisible = !LibraryPaths.isTestMode && UserDefaults.standard.bool(forKey: "columnBrowserVisible")
     private let contentHost = NSView()
     private let viewSwitch = NSSegmentedControl()
-    /// 0 = song list, 1 = album list, 2 = grid
+    /// 0 = song list, 1 = album list, 2 = grid, 3 = artists, 4 = genres, 5 = composers
     private var viewMode = LibraryPaths.isTestMode ? 0 : UserDefaults.standard.integer(forKey: "viewMode")
     private var showingTracks = true
 
@@ -95,13 +99,14 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSSplitV
         searchField.font = .systemFont(ofSize: 11)
         let searchLabel = Theme.etchedLabel("Search", size: 10)
 
-        viewSwitch.segmentCount = 3
+        viewSwitch.segmentCount = 6
         viewSwitch.trackingMode = .selectOne
         viewSwitch.segmentStyle = .texturedRounded
         viewSwitch.controlSize = .small
-        for (i, (sym, tip)) in [("list.bullet", "List"), ("rectangle.grid.1x2", "Album List"), ("square.grid.3x3", "Grid")].enumerated() {
+        for (i, (sym, tip)) in [("list.bullet", "Songs"), ("rectangle.grid.1x2", "Album List"), ("square.grid.3x3", "Grid"),
+                                         ("person.2", "Artists"), ("guitars", "Genres"), ("pianokeys", "Composers")].enumerated() {
             viewSwitch.setImage(NSImage(systemSymbolName: sym, accessibilityDescription: tip), forSegment: i)
-            viewSwitch.setWidth(30, forSegment: i)
+            viewSwitch.setWidth(27, forSegment: i)
             viewSwitch.setToolTip(tip, forSegment: i)
         }
         viewSwitch.selectedSegment = viewMode
@@ -121,6 +126,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSSplitV
         split.addArrangedSubview(contentHost)
         albumList.host = self
         albumGrid.host = self
+        browseViews.forEach { $0.albumList.host = self }
+        listSplit.isVertical = false
+        listSplit.dividerStyle = .thin
         showLibraryView()
         split.setHoldingPriority(.init(260), forSubviewAt: 0)
         frame.addSubview(split)
@@ -263,6 +271,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSSplitV
 
     private func wire() {
         sourceList.onSelect = { [weak self] s in self?.sourceSelected(s) }
+        sourceList.onEditSmart = { [weak self] id in self?.editSmartPlaylist(id) }
         trackList.onStatusChange = { [weak self] s in self?.statusLabel.stringValue = s }
         trackList.onGetInfo = { [weak self] in self?.getInfo(nil) }
         trackList.onIdentify = { [weak self] in self?.identifyBySound(nil) }
@@ -270,6 +279,18 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSSplitV
         trackList.onLookUp = { [weak self] in self?.lookUpOnline(nil) }
         trackList.onGetArtwork = { [weak self] in self?.getAlbumArtwork(nil) }
         trackList.onDisplayedChange = { [weak self] list in self?.displayedChanged(list) }
+        trackList.onBrowserBaseChange = { [weak self] base in
+            guard let self, self.columnBrowserVisible else { return }
+            self.columnBrowser.setBase(base)
+        }
+        columnBrowser.onChange = { [weak self] sel in self?.columnSelectionChanged(sel) }
+        if columnBrowserVisible {
+            columnBrowser.setBase(trackList.browserBase)
+            if let d = UserDefaults.standard.data(forKey: "columnBrowserSelection"),
+               let sel = try? JSONDecoder().decode(ColumnBrowserSelection.self, from: d) { columnBrowser.setSelection(sel) }
+            trackList.columnFilter = columnBrowser.selection
+            showLibraryView()
+        }
         trackList.updateStatus()
         displayedChanged(trackList.displayedTracks)
         ArtworkCache.shared.urlFor = { [weak self] t in self?.store.url(for: t) ?? URL(fileURLWithPath: "/") }
@@ -278,6 +299,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSSplitV
             switch self.viewMode {
             case 1: return self.albumList.currentQueue()
             case 2: return self.albumGrid.currentQueue()
+            case 3...5: return self.browseViews[self.viewMode - 3].albumList.currentQueue()
             default: return self.trackList.currentQueue()
             }
         }
@@ -360,6 +382,49 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSSplitV
         if let id = store.createPlaylist(name: "untitled playlist")?.id { sourceList.beginRename(playlist: id) }
     }
 
+    @objc func newPlaylistFolder(_ sender: Any?) {
+        var parent: Int64?
+        if case .playlist(let id) = sourceList.selected, let p = store.playlist(id), p.isFolder { parent = id }
+        if let id = store.createFolder(parentId: parent)?.id { sourceList.beginRename(playlist: id) }
+    }
+
+    @objc func newSmartPlaylist(_ sender: Any?) { editSmartPlaylist(nil) }
+
+    /// Rule editor sheet; `id` nil creates a new smart playlist.
+    func editSmartPlaylist(_ id: Int64?) {
+        guard let window else { return }
+        let existing = id.flatMap { store.playlist($0) }
+        let editor = SmartPlaylistEditor(store: store, name: existing?.name ?? "untitled smart playlist",
+                                         smart: existing?.smart ?? SmartPlaylistEditor.starter, editingId: id)
+        smartEditor = editor
+        editor.onDone = { [weak self] name, smart in
+            guard let self else { return }
+            if let id { self.store.updateSmartPlaylist(id, name: name, smart: smart) }
+            else if let p = self.store.createSmartPlaylist(name: name, smart: smart, parentId: self.selectedFolderId()) {
+                self.sourceList.select(.playlist(p.id!))
+            }
+            self.smartEditor = nil
+        }
+        editor.onCancel = { [weak self] in self?.smartEditor = nil }
+        window.beginSheet(editor.window) { _ in }
+    }
+    var smartEditor: SmartPlaylistEditor?
+    var viewOptionsSheet: ViewOptionsSheet?
+
+    private func selectedFolderId() -> Int64? {
+        if case .playlist(let id) = sourceList.selected, let p = store.playlist(id), p.isFolder { return id }
+        return nil
+    }
+
+    @objc func showViewOptions(_ sender: Any?) {
+        guard showingTracks, let window else { NSSound.beep(); return }
+        let sheet = ViewOptionsSheet(current: trackList.currentOptions(), grouping: trackList.grouping)
+        viewOptionsSheet = sheet
+        sheet.onDone = { [weak self] o in self?.trackList.setOptions(o); self?.viewOptionsSheet = nil }
+        sheet.onCancel = { [weak self] in self?.viewOptionsSheet = nil }
+        window.beginSheet(sheet.window) { _ in }
+    }
+
     @objc func newPlaylistFromSelection(_ sender: Any?) {
         let ids = activeSelection().compactMap(\.id)
         if let id = store.createPlaylist(name: "untitled playlist", trackIds: ids)?.id { sourceList.beginRename(playlist: id) }
@@ -376,7 +441,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSSplitV
             guard resp == .OK else { return }
             MainActor.assumeIsolated {
                 guard let self else { return }
-                if case .playlist(let pid) = self.trackList.source {
+                if case .playlist(let pid) = self.trackList.source, self.store.playlist(pid)?.isFolder == false, self.store.playlist(pid)?.isSmart == false {
                     self.store.importURLs(panel.urls, addTo: pid)
                 } else {
                     self.store.importURLs(panel.urls)
@@ -424,23 +489,71 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSSplitV
         switch viewMode {
         case 1: albumList.show(trackList.displayedTracks); show(albumList.view)
         case 2: albumGrid.show(trackList.displayedTracks); show(albumGrid.view)
-        default: show(trackList.view)
+        case 3...5:
+            let b = browseViews[viewMode - 3]
+            b.show(trackList.displayedTracks)
+            show(b.view)
+        default:
+            if columnBrowserVisible { showListWithBrowser() } else { show(trackList.view) }
         }
+    }
+
+    private func showListWithBrowser() {
+        if listSplit.arrangedSubviews.count != 2 || listSplit.superview !== contentHost {
+            listSplit.arrangedSubviews.forEach { listSplit.removeArrangedSubview($0); $0.removeFromSuperview() }
+            listSplit.addArrangedSubview(columnBrowser.view)
+            listSplit.addArrangedSubview(trackList.view)
+            columnBrowser.view.heightAnchor.constraint(greaterThanOrEqualToConstant: 70).isActive = true
+            trackList.view.heightAnchor.constraint(greaterThanOrEqualToConstant: 100).isActive = true
+            listSplit.setHoldingPriority(.init(260), forSubviewAt: 0)
+        }
+        show(listSplit)
+        columnBrowser.setBase(trackList.browserBase)
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.columnBrowserVisible else { return }
+            self.listSplit.layoutSubtreeIfNeeded()
+            self.listSplit.setPosition(130, ofDividerAt: 0)
+        }
+    }
+
+    @objc func toggleColumnBrowser(_ sender: Any?) {
+        guard showingTracks else { NSSound.beep(); return }
+        columnBrowserVisible.toggle()
+        if !LibraryPaths.isTestMode { UserDefaults.standard.set(columnBrowserVisible, forKey: "columnBrowserVisible") }
+        if columnBrowserVisible {
+            if viewMode != 0 { applyViewMode(0) }
+            trackList.columnFilter = columnBrowser.selection
+        } else {
+            trackList.columnFilter = nil   // like iTunes, hiding the browser stops filtering
+        }
+        showLibraryView()
+    }
+
+    private func columnSelectionChanged(_ sel: ColumnBrowserSelection) {
+        guard columnBrowserVisible else { return }
+        if !LibraryPaths.isTestMode, let d = try? JSONEncoder().encode(sel) { UserDefaults.standard.set(d, forKey: "columnBrowserSelection") }
+        trackList.columnFilter = sel
     }
 
     private func displayedChanged(_ list: [Track]) {
         switch viewMode {
         case 1: albumList.show(list)
         case 2: albumGrid.show(list)
+        case 3...5: browseViews[viewMode - 3].show(list)
         default: break
         }
     }
+
+    // Album ratings (AlbumViewHost)
+    func albumRating(for group: AlbumGroup) -> AlbumRating.Value { store.albumRating(key: group.key, tracks: group.tracks) }
+    func setAlbumRating(_ rating: Int, for group: AlbumGroup) { store.setAlbumRating(rating, key: group.key) }
 
     /// The selected songs in whichever view is showing.
     func activeSelection() -> [Track] {
         switch viewMode {
         case 1: return albumList.selectedTracks()
         case 2: return albumGrid.selectedTracks()
+        case 3...5: return browseViews[viewMode - 3].albumList.selectedTracks()
         default: return trackList.selectedTracks()
         }
     }
@@ -463,12 +576,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSSplitV
         add("New Playlist from Selection", #selector(newPlaylistFromSelection(_:)))
         let pl = NSMenuItem(title: "Add to Playlist", action: nil, keyEquivalent: "")
         pl.submenu = NSMenu()
-        for p in store.playlists {
+        for p in store.manualPlaylists {
             let i = pl.submenu!.addItem(withTitle: p.name, action: #selector(addSelectionToPlaylist(_:)), keyEquivalent: "")
             i.target = self
             i.representedObject = p.id
         }
-        pl.isEnabled = !store.playlists.isEmpty
+        pl.isEnabled = !store.manualPlaylists.isEmpty
         m.addItem(pl)
         let allBooks = !tracks.isEmpty && tracks.allSatisfy(\.isAudiobook)
         let k = m.addItem(withTitle: allBooks ? "Mark as Music" : "Mark as Audiobook", action: #selector(markKind(_:)), keyEquivalent: "")
@@ -516,6 +629,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSSplitV
         case #selector(setViewMode(_:)):
             item.state = item.tag == viewMode ? .on : .off
             return showingTracks
+        case #selector(toggleColumnBrowser(_:)):
+            item.state = columnBrowserVisible ? .on : .off
+            return showingTracks
         case #selector(setSpeed(_:)):
             item.state = item.tag == Int((Prefs.audiobookSpeed * 100).rounded()) ? .on : .off
             return true
@@ -524,7 +640,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSSplitV
         }
     }
 
-    private lazy var infoWindow: InfoWindowController = {
+    lazy var infoWindow: InfoWindowController = {
         let w = InfoWindowController(store: store)
         w.navigate = { [weak self] id, delta in self?.trackList.neighbor(of: id, delta: delta) }
         return w

@@ -329,6 +329,20 @@ final class DeviceViewController: NSViewController {
 
     @objc private func refreshFromNotification() { if volume != nil { refresh() } }
 
+    /// Playlists as checklist rows, folders first-class with their children indented beneath them.
+    static func playlistRows(_ all: [Playlist]) -> [(key: String, title: String)] {
+        var out: [(key: String, title: String)] = []
+        func walk(_ parent: Int64?, _ depth: Int) {
+            for p in PlaylistResolver.children(of: parent, in: all) {
+                let tag = p.isFolder ? " (folder)" : (p.isSmart ? " (smart)" : "")
+                out.append((String(p.id!), String(repeating: "    ", count: depth) + p.name + tag))
+                if p.isFolder { walk(p.id, depth + 1) }
+            }
+        }
+        walk(nil, 0)
+        return out
+    }
+
     func refresh() {
         guard isViewLoaded, let url = volume, let d = devices.device(at: url) else { return }
         if nameLabel.currentEditor() == nil { nameLabel.stringValue = d.displayName }
@@ -357,7 +371,7 @@ final class DeviceViewController: NSViewController {
             scopeNothing.state = s.scope == .nothing ? .on : .off
             let enabled = s.scope == .selected
             let music = store.tracks.filter { $0.mediaKind == "music" }
-            playlistsList.items = store.playlists.map { (String($0.id!), $0.name) }
+            playlistsList.items = Self.playlistRows(store.playlists)
             playlistsList.checked = Set(s.playlistIds.map(String.init))
             let artistNames = Set(music.map(\.effectiveAlbumArtist).filter { !$0.isEmpty })
                 .sorted { $0.localizedStandardCompare($1) == .orderedAscending }

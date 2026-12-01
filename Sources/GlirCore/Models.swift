@@ -45,6 +45,15 @@ public struct Track: Codable, Hashable, FetchableRecord, MutablePersistableRecor
     public var skipWhenShuffling: Bool = false
     public var rememberPosition: Bool = false
     public var eqPreset: String = ""
+    /// Sort overrides (iTunes "Sorting" tab); empty = derive from the name.
+    public var sortTitle: String = ""
+    public var sortArtist: String = ""
+    public var sortAlbumArtist: String = ""
+    public var sortAlbum: String = ""
+    public var sortComposer: String = ""
+    public var grouping: String = ""
+    public var bpm: Int?
+    public var lyrics: String = ""
 
     public init(relativePath: String) { self.relativePath = relativePath }
 
@@ -75,6 +84,10 @@ public struct Track: Codable, Hashable, FetchableRecord, MutablePersistableRecor
         discCount = tag.discCount
         compilation = tag.compilation
         hasArtwork = tag.artwork != nil
+        sortTitle = tag.sortTitle ?? ""; sortArtist = tag.sortArtist ?? ""
+        sortAlbumArtist = tag.sortAlbumArtist ?? ""; sortAlbum = tag.sortAlbum ?? ""
+        sortComposer = tag.sortComposer ?? ""
+        grouping = tag.grouping ?? ""; bpm = tag.bpm; lyrics = tag.lyrics ?? ""
     }
 
     /// The tag that represents this track's metadata (artwork is supplied separately).
@@ -85,6 +98,9 @@ public struct Track: Codable, Hashable, FetchableRecord, MutablePersistableRecor
         t.album = n(album); t.genre = n(genre); t.composer = n(composer); t.comment = n(comment)
         t.year = year; t.trackNumber = trackNumber; t.trackCount = trackCount
         t.discNumber = discNumber; t.discCount = discCount; t.compilation = compilation
+        t.sortTitle = n(sortTitle); t.sortArtist = n(sortArtist); t.sortAlbumArtist = n(sortAlbumArtist)
+        t.sortAlbum = n(sortAlbum); t.sortComposer = n(sortComposer)
+        t.grouping = n(grouping); t.bpm = bpm; t.lyrics = n(lyrics)
         t.artwork = artwork
         return t
     }
@@ -104,8 +120,21 @@ public struct Playlist: Codable, Hashable, FetchableRecord, MutablePersistableRe
     public var name: String
     public var sortIndex: Int = 0
     public var dateCreated: Date = Date()
+    /// Containing folder (nil = top level).
+    public var parentId: Int64?
+    public var isFolder: Bool = false
+    /// JSON-encoded `SmartPlaylist`; nil for ordinary playlists and folders.
+    public var smartRules: String?
 
     public init(name: String) { self.name = name }
+
+    public var isSmart: Bool { smartRules != nil && !isFolder }
+    public var smart: SmartPlaylist? {
+        get { smartRules.flatMap { $0.data(using: .utf8) }.flatMap { try? JSONDecoder().decode(SmartPlaylist.self, from: $0) } }
+        set {
+            smartRules = newValue.flatMap { try? JSONEncoder().encode($0) }.flatMap { String(data: $0, encoding: .utf8) }
+        }
+    }
     public mutating func didInsert(_ inserted: InsertionSuccess) { id = inserted.rowID }
 }
 
@@ -120,4 +149,19 @@ public struct PlaylistItem: Codable, Hashable, FetchableRecord, MutablePersistab
         self.playlistId = playlistId; self.trackId = trackId; self.position = position
     }
     public mutating func didInsert(_ inserted: InsertionSuccess) { id = inserted.rowID }
+}
+
+extension Track {
+    /// Fills the extended tag fields that are empty in the library from a file's tag
+    /// (skipping any the pending edit is setting).
+    mutating func fillMissing(from tag: ID3Tag, keeping edit: TrackEdit) {
+        if sortTitle.isEmpty, edit.sortTitle == nil { sortTitle = tag.sortTitle ?? "" }
+        if sortArtist.isEmpty, edit.sortArtist == nil { sortArtist = tag.sortArtist ?? "" }
+        if sortAlbumArtist.isEmpty, edit.sortAlbumArtist == nil { sortAlbumArtist = tag.sortAlbumArtist ?? "" }
+        if sortAlbum.isEmpty, edit.sortAlbum == nil { sortAlbum = tag.sortAlbum ?? "" }
+        if sortComposer.isEmpty, edit.sortComposer == nil { sortComposer = tag.sortComposer ?? "" }
+        if grouping.isEmpty, edit.grouping == nil { grouping = tag.grouping ?? "" }
+        if bpm == nil, edit.bpm == nil { bpm = tag.bpm }
+        if lyrics.isEmpty, edit.lyrics == nil { lyrics = tag.lyrics ?? "" }
+    }
 }

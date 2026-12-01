@@ -126,7 +126,69 @@ public final class LibraryDatabase: @unchecked Sendable {
                 t.add(column: "eqPreset", .text).notNull().defaults(to: "")
             }
         }
+        m.registerMigration("v5-smart-playlists-folders") { db in
+            try db.alter(table: "playlist") { t in
+                t.add(column: "parentId", .integer)
+                t.add(column: "isFolder", .boolean).notNull().defaults(to: false)
+                t.add(column: "smartRules", .text)
+            }
+        }
+        m.registerMigration("v6-sort-fields-album-ratings") { db in
+            try db.alter(table: "track") { t in
+                for c in ["sortTitle", "sortArtist", "sortAlbumArtist", "sortAlbum", "sortComposer", "grouping", "lyrics"] {
+                    t.add(column: c, .text).notNull().defaults(to: "")
+                }
+                t.add(column: "bpm", .integer)
+            }
+            try db.create(table: "albumRating") { t in
+                t.column("albumKey", .text).primaryKey()
+                t.column("rating", .integer).notNull()
+            }
+        }
         return m
+    }
+
+    // MARK: Album ratings
+
+    /// Ratings the user set on whole albums (0–100), keyed by `albumKey`.
+    public func albumRatings() throws -> [String: Int] {
+        try dbQueue.read { db in
+            var out: [String: Int] = [:]
+            for r in try Row.fetchAll(db, sql: "SELECT albumKey, rating FROM albumRating") { out[r["albumKey"]] = r["rating"] }
+            return out
+        }
+    }
+
+    /// Sets (or with 0, clears) an album's own rating.
+    public func setAlbumRating(_ key: String, _ rating: Int) throws {
+        try dbQueue.write { db in
+            if rating <= 0 { try db.execute(sql: "DELETE FROM albumRating WHERE albumKey = ?", arguments: [key]) }
+            else { try db.execute(sql: "INSERT OR REPLACE INTO albumRating (albumKey, rating) VALUES (?, ?)", arguments: [key, min(100, rating)]) }
+        }
+    }
+
+    /// Reads sort fields, grouping, BPM and lyrics from MP3 files into the library (for tracks added before they existed).
+    /// Quiet: no dateModified change. Returns how many tracks were updated.
+    @discardableResult
+    public func backfillExtendedTags(mediaRoot: URL) throws -> Int {
+        let tracks = try allTracks().filter { $0.fileExtension == "mp3" }
+        var n = 0
+        for var t in tracks {
+            guard let tag = ID3Reader.read(url: mediaRoot.appendingPathComponent(t.relativePath)) else { continue }
+            let before = t
+            t.fillMissing(from: tag, keeping: TrackEdit())
+            if t != before {
+                try dbQueue.write { db in
+                    try db.execute(sql: """
+                        UPDATE track SET sortTitle=?, sortArtist=?, sortAlbumArtist=?, sortAlbum=?, sortComposer=?,
+                        grouping=?, bpm=?, lyrics=? WHERE id=?
+                        """, arguments: [t.sortTitle, t.sortArtist, t.sortAlbumArtist, t.sortAlbum, t.sortComposer,
+                                         t.grouping, t.bpm, t.lyrics, t.id])
+                }
+                n += 1
+            }
+        }
+        return n
     }
 
     // MARK: Tracks
@@ -214,14 +276,71 @@ public final class LibraryDatabase: @unchecked Sendable {
         }
     }
 
+    /// Deletes a playlist; for a folder, everything inside it goes too.
     public func deletePlaylist(id: Int64) throws {
-        _ = try dbQueue.write { try Playlist.deleteOne($0, key: id) }
+        let all = try allPlaylists()
+        let doomed = [id] + PlaylistResolver.descendants(of: id, in: all)
+        _ = try dbQueue.write { db in try Playlist.deleteAll(db, keys: doomed) }
+    }
+
+    @discardableResult
+    public func createFolder(name: String, parentId: Int64? = nil) throws -> Playlist {
+        try dbQueue.write { db in
+            var p = Playlist(name: name)
+            p.sortIndex = (try Int.fetchOne(db, sql: "SELECT MAX(sortIndex) FROM playlist") ?? 0) + 1
+            p.isFolder = true
+            p.parentId = parentId
+            try p.insert(db)
+            return p
+        }
+    }
+
+    @discardableResult
+    public func createSmartPlaylist(name: String, smart: SmartPlaylist, parentId: Int64? = nil) throws -> Playlist {
+        try dbQueue.write { db in
+            var p = Playlist(name: name)
+            p.sortIndex = (try Int.fetchOne(db, sql: "SELECT MAX(sortIndex) FROM playlist") ?? 0) + 1
+            p.parentId = parentId
+            p.smart = smart
+            try p.insert(db)
+            return p
+        }
+    }
+
+    public func updateSmartPlaylist(id: Int64, smart: SmartPlaylist) throws {
+        try dbQueue.write { db in
+            guard var p = try Playlist.fetchOne(db, key: id), !p.isFolder else { return }
+            p.smart = smart
+            try p.update(db)
+        }
+    }
+
+    /// Moves a playlist/folder into a folder (nil = top level). Refuses cycles and non-folder parents.
+    @discardableResult
+    public func movePlaylist(id: Int64, toParent parent: Int64?) throws -> Bool {
+        let all = try allPlaylists()
+        guard PlaylistResolver.canMove(id, toParent: parent, in: all) else { return false }
+        try dbQueue.write { db in
+            try db.execute(sql: "UPDATE playlist SET parentId = ? WHERE id = ?", arguments: [parent, id])
+        }
+        return true
     }
 
     public func trackIds(inPlaylist id: Int64) throws -> [Int64] {
         try dbQueue.read { db in
             try Int64.fetchAll(db, sql: "SELECT trackId FROM playlistItem WHERE playlistId = ? ORDER BY position",
                                arguments: [id])
+        }
+    }
+
+    /// Stored contents of every playlist, in order.
+    public func allPlaylistContents() throws -> [Int64: [Int64]] {
+        try dbQueue.read { db in
+            var out: [Int64: [Int64]] = [:]
+            for row in try Row.fetchAll(db, sql: "SELECT playlistId, trackId FROM playlistItem ORDER BY playlistId, position") {
+                out[row["playlistId"], default: []].append(row["trackId"])
+            }
+            return out
         }
     }
 

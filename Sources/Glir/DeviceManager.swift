@@ -141,7 +141,7 @@ final class DeviceManager: NSObject {
     // MARK: Planning & syncing
 
     func selection(for d: DeviceInfo) -> ([Track], [PlaylistContent]) {
-        let lists = store.playlists.map { p in (p, (try? store.db.trackIds(inPlaylist: p.id!)) ?? []) }
+        let lists = store.playlists.map { p in (p, store.trackIds(inPlaylist: p.id!)) }
         return SyncPlanner.selection(library: store.tracks, playlists: lists, settings: d.settings)
     }
 

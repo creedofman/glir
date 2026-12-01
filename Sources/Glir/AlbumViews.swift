@@ -125,6 +125,8 @@ protocol AlbumViewHost: AnyObject {
     var player: PlayerController { get }
     func trackMenu(for tracks: [Track]) -> NSMenu
     func selectionChanged()
+    func albumRating(for group: AlbumGroup) -> AlbumRating.Value
+    func setAlbumRating(_ rating: Int, for group: AlbumGroup)
 }
 
 func pasteboardItems(for tracks: [Track]) -> [NSPasteboardItem] {
@@ -199,7 +201,7 @@ final class AlbumListController: NSViewController, NSTableViewDataSource, NSTabl
 
     func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
         let n = CGFloat(groups[row].tracks.count)
-        return max(Self.cover + 44, 46 + n * Self.rowH + 18)
+        return max(Self.cover + 44, 64 + n * Self.rowH + 18)
     }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
@@ -298,6 +300,7 @@ final class AlbumSectionView: NSTableCellView, NSDraggingSource {
     private let titleLabel = NSTextField(labelWithString: "")
     private let subtitleLabel = NSTextField(labelWithString: "")
     private let infoLabel = NSTextField(labelWithString: "")
+    private let ratingView = StarRatingView()
     private var dragStart: NSPoint?
     private var dragTrack: Track?
 
@@ -317,7 +320,11 @@ final class AlbumSectionView: NSTableCellView, NSDraggingSource {
         infoLabel.font = .systemFont(ofSize: 10)
         infoLabel.textColor = .secondaryLabelColor
         infoLabel.alignment = .center
-        for v in [coverView, titleLabel, subtitleLabel, infoLabel] as [NSView] {
+        ratingView.onChange = { [weak self] r in
+            guard let self, let g = self.group, let c = self.controller else { return }
+            MainActor.assumeIsolated { c.host?.setAlbumRating(r, for: g) }
+        }
+        for v in [coverView, titleLabel, subtitleLabel, infoLabel, ratingView] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             addSubview(v)
         }
@@ -336,6 +343,8 @@ final class AlbumSectionView: NSTableCellView, NSDraggingSource {
             subtitleLabel.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor),
             subtitleLabel.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -16),
             subtitleLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 2),
+            ratingView.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor, constant: -2),
+            ratingView.topAnchor.constraint(equalTo: subtitleLabel.bottomAnchor, constant: 0),
         ])
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -351,6 +360,10 @@ final class AlbumSectionView: NSTableCellView, NSDraggingSource {
         let n = g.tracks.count
         infoLabel.stringValue = "\(n) \(g.tracks.first?.isAudiobook == true ? "part" : "song")\(n == 1 ? "" : "s"), \(Int((g.duration / 60).rounded())) min"
         refreshCover()
+        if let c = controller, let v = MainActor.assumeIsolated({ c.host?.albumRating(for: g) }) {
+            ratingView.rating = v.rating
+            ratingView.isComputed = v.isComputed
+        }
         needsDisplay = true
     }
 
@@ -361,7 +374,7 @@ final class AlbumSectionView: NSTableCellView, NSDraggingSource {
 
     func needsDisplayAll() { needsDisplay = true }
 
-    private var tracksOrigin: NSPoint { NSPoint(x: AlbumListController.cover + 38, y: 52) }
+    private var tracksOrigin: NSPoint { NSPoint(x: AlbumListController.cover + 38, y: 70) }
 
     private func rowRect(_ i: Int) -> NSRect {
         NSRect(x: tracksOrigin.x, y: tracksOrigin.y + CGFloat(i) * AlbumListController.rowH,

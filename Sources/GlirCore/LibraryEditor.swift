@@ -18,6 +18,14 @@ public struct TrackEdit {
     public var discNumber: Int??
     public var discCount: Int??
     public var compilation: Bool?
+    public var sortTitle: String?
+    public var sortArtist: String?
+    public var sortAlbumArtist: String?
+    public var sortAlbum: String?
+    public var sortComposer: String?
+    public var grouping: String?
+    public var bpm: Int??
+    public var lyrics: String?
     public var rating: Int?
     public var enabled: Bool?
     // Library-only playback options (never touch the file).
@@ -38,6 +46,8 @@ public struct TrackEdit {
         title != nil || artist != nil || albumArtist != nil || album != nil || genre != nil || composer != nil
             || comment != nil || year != nil || trackNumber != nil || trackCount != nil || discNumber != nil
             || discCount != nil || compilation != nil || artwork != .keep || mediaKind != nil
+            || sortTitle != nil || sortArtist != nil || sortAlbumArtist != nil || sortAlbum != nil
+            || sortComposer != nil || grouping != nil || bpm != nil || lyrics != nil
     }
 
     public var isEmpty: Bool {
@@ -60,6 +70,14 @@ public struct TrackEdit {
         if let v = discNumber { t.discNumber = v }
         if let v = discCount { t.discCount = v }
         if let v = compilation { t.compilation = v }
+        if let v = sortTitle { t.sortTitle = v }
+        if let v = sortArtist { t.sortArtist = v }
+        if let v = sortAlbumArtist { t.sortAlbumArtist = v }
+        if let v = sortAlbum { t.sortAlbum = v }
+        if let v = sortComposer { t.sortComposer = v }
+        if let v = grouping { t.grouping = v }
+        if let v = bpm { t.bpm = v }
+        if let v = lyrics { t.lyrics = v }
         if let v = rating { t.rating = v }
         if let v = enabled { t.enabled = v }
         if let v = mediaKind { t.mediaKind = v }
@@ -93,6 +111,8 @@ public final class LibraryEditor: @unchecked Sendable {
                 let url = mediaRoot.appendingPathComponent(original.relativePath)
                 let ext = url.pathExtension.lowercased()
                 if ext == "mp3" {
+                    // Values that live in the file but not yet in the library must survive the rewrite.
+                    if let existing = ID3Reader.read(url: url) { t.fillMissing(from: existing, keeping: edit) }
                     let artwork: Data?
                     switch edit.artwork {
                     case .keep: artwork = ID3Reader.read(url: url)?.artwork
@@ -192,7 +212,12 @@ public enum MP4Tagger {
                  "-metadata", "genre=\(t.genre)", "-metadata", "composer=\(t.composer)",
                  "-metadata", "comment=\(t.comment)", "-metadata", "date=\(t.year.map(String.init) ?? "")",
                  "-metadata", "track=\(pair(t.trackNumber, t.trackCount))",
-                 "-metadata", "disc=\(pair(t.discNumber, t.discCount))", out.path]
+                 "-metadata", "disc=\(pair(t.discNumber, t.discCount))",
+                 "-metadata", "sort_name=\(t.sortTitle)", "-metadata", "sort_artist=\(t.sortArtist)",
+                 "-metadata", "sort_album_artist=\(t.sortAlbumArtist)", "-metadata", "sort_album=\(t.sortAlbum)",
+                 "-metadata", "sort_composer=\(t.sortComposer)", "-metadata", "grouping=\(t.grouping)",
+                 "-metadata", "tmpo=\(t.bpm.map(String.init) ?? "")", "-metadata", "lyrics=\(t.lyrics)",
+                 out.path]
         let r = try ExternalTools.run(ffmpeg, args)
         guard r.status == 0, fm.fileExists(atPath: out.path) else { throw ExternalTools.ToolError.failed("ffmpeg", r.stderr) }
         _ = try fm.replaceItemAt(url, withItemAt: out)

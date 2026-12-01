@@ -206,3 +206,41 @@ final class LCDView: NSView {
         }
     }
 }
+
+/// Five clickable stars. `rating` is 0–100 (20 per star); a computed value is drawn lighter.
+final class StarRatingView: NSView {
+    var rating = 0 { didSet { needsDisplay = true } }
+    var isComputed = false { didSet { needsDisplay = true } }
+    var onChange: ((Int) -> Void)?
+    var starSize: CGFloat = 13 { didSet { invalidateIntrinsicContentSize(); needsDisplay = true } }
+    var isEnabled = true { didSet { needsDisplay = true } }
+    override var isFlipped: Bool { true }
+    override var intrinsicContentSize: NSSize { NSSize(width: starSize * 5 + 8, height: starSize + 4) }
+    override var mouseDownCanMoveWindow: Bool { false }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let on = isComputed ? NSColor(calibratedRed: 0.62, green: 0.72, blue: 0.88, alpha: 1) : NSColor(white: 0.22, alpha: 1)
+        let off = NSColor(white: 0.80, alpha: 1)
+        for i in 0..<5 {
+            let filled = rating >= (i + 1) * 20
+            let color = (filled ? on : off).withAlphaComponent(isEnabled ? 1 : 0.5)
+            let cfg = NSImage.SymbolConfiguration(pointSize: starSize, weight: .regular).applying(.init(paletteColors: [color]))
+            guard let img = NSImage(systemSymbolName: "star.fill", accessibilityDescription: nil)?.withSymbolConfiguration(cfg) else { continue }
+            let s = img.size
+            img.draw(in: NSRect(x: 2 + CGFloat(i) * starSize + (starSize - s.width) / 2, y: (bounds.height - s.height) / 2,
+                                width: s.width, height: s.height))
+        }
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        guard isEnabled else { return }
+        let x = convert(event.locationInWindow, from: nil).x - 2
+        let n = max(0, min(5, Int(ceil(x / starSize))))
+        let new = n * 20
+        let value = (new == rating && !isComputed) ? 0 : new   // clicking the current rating clears it
+        rating = value
+        isComputed = false
+        onChange?(value)
+    }
+}

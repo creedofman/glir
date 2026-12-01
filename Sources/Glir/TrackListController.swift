@@ -55,18 +55,89 @@ final class TrackListController: NSViewController, NSTableViewDataSource, NSTabl
     var source: Source = .library {
         didSet {
             guard source != oldValue else { return }
-            applyingSort = true
-            table.sortDescriptors = isPlaylist ? playlistSort : librarySort
-            applyingSort = false
+            applyOptions()
             reload(keepSelection: false)
             table.scrollRowToVisible(0)
         }
     }
     var searchText = "" { didSet { reload(keepSelection: true) } }
-    private var librarySort = [NSSortDescriptor(key: "artist", ascending: true)]
-    private var playlistSort: [NSSortDescriptor] = []
+    /// Column Browser filter (nil = browser hidden / no filtering).
+    var columnFilter: ColumnBrowserSelection? { didSet { if columnFilter != oldValue { reload(keepSelection: true) } } }
+    /// The songs the Column Browser panes list: the source, narrowed by search only.
+    private(set) var browserBase: [Track] = []
+    var onBrowserBaseChange: (([Track]) -> Void)?
     private var applyingSort = false
+    private var applyingOptions = false
+    private(set) var grouping: ViewOptions.Grouping = .none
     private var isPlaylist: Bool { if case .playlist = source { return true } else { return false } }
+    /// Playlists whose order the user controls (not smart lists or folders).
+    private var isManualPlaylist: Bool {
+        if case .playlist(let id) = source, let p = store.playlist(id) { return !p.isFolder && !p.isSmart }
+        return false
+    }
+
+    // MARK: View Options (per source)
+
+    var sourceKey: String {
+        switch source {
+        case .library: return "library"
+        case .audiobooks: return "audiobooks"
+        case .playlist(let id): return ViewOptionsStore.sourceKey(playlist: id)
+        case .device, .cd: return "other"
+        }
+    }
+    static let fixedColumns: Set<String> = ["playing", "enabled"]
+    static var defaultVisibleColumns: [String] {
+        columns.map(\.id).filter { !fixedColumns.contains($0) && !hiddenByDefault.contains($0) }
+    }
+    var defaultSort: [ViewOptions.Sort] { isPlaylist ? [] : [.init(key: "artist", ascending: true)] }
+
+    /// What the table currently shows, as options (the stored form, with defaults filled in).
+    func currentOptions() -> ViewOptions {
+        let cols = table.tableColumns.filter { !$0.isHidden && !Self.fixedColumns.contains($0.identifier.rawValue) }.map { $0.identifier.rawValue }
+        let sorts = table.sortDescriptors.compactMap { sd in sd.key.map { ViewOptions.Sort(key: $0, ascending: sd.ascending) } }
+        return ViewOptions(columns: cols, sort: sorts, grouping: grouping)
+    }
+
+    private func saveOptions() {
+        guard !applyingOptions, !applyingSort else { return }
+        var o = currentOptions()
+        if o.columns == Self.defaultVisibleColumns { o.columns = nil }
+        if o.sort == defaultSort { o.sort = nil }
+        store.viewOptions.set(o, for: sourceKey)
+    }
+
+    func applyOptions(_ stored: ViewOptions? = nil) {
+        let o = stored ?? store.viewOptions.options(for: sourceKey)
+        applyingOptions = true
+        let visible = o.columns ?? Self.defaultVisibleColumns
+        let order = ["playing", "enabled"] + visible + Self.columns.map(\.id).filter { !Self.fixedColumns.contains($0) && !visible.contains($0) }
+        for (i, id) in order.enumerated() {
+            guard let cur = table.tableColumns.firstIndex(where: { $0.identifier.rawValue == id }) else { continue }
+            if cur != i { table.moveColumn(cur, toColumn: i) }
+        }
+        for c in table.tableColumns {
+            let id = c.identifier.rawValue
+            c.isHidden = !Self.fixedColumns.contains(id) && !visible.contains(id)
+        }
+        grouping = o.grouping
+        applyingSort = true
+        table.sortDescriptors = (o.sort ?? defaultSort).map { NSSortDescriptor(key: $0.key, ascending: $0.ascending) }
+        applyingSort = false
+        applyingOptions = false
+    }
+
+    /// From the View Options sheet.
+    func setOptions(_ o: ViewOptions) {
+        var o = o
+        if o.columns == Self.defaultVisibleColumns { o.columns = nil }
+        if o.sort == defaultSort { o.sort = nil }
+        store.viewOptions.set(o, for: sourceKey)
+        applyOptions(o)
+        reload(keepSelection: true)
+    }
+
+    @objc private func columnMoved() { saveOptions() }
 
     struct ColumnSpec { let id: String; let title: String; let width: CGFloat; let align: NSTextAlignment; let sortable: Bool }
     static let columns: [ColumnSpec] = [
@@ -84,8 +155,11 @@ final class TrackListController: NSViewController, NSTableViewDataSource, NSTabl
         .init(id: "skipCount", title: "Skips", width: 50, align: .right, sortable: true),
         .init(id: "bitrate", title: "Bit Rate", width: 70, align: .right, sortable: true),
         .init(id: "dateAdded", title: "Date Added", width: 120, align: .left, sortable: true),
+        .init(id: "albumArtist", title: "Album Artist", width: 150, align: .left, sortable: true),
+        .init(id: "composer", title: "Composer", width: 130, align: .left, sortable: true),
+        .init(id: "lastPlayed", title: "Last Played", width: 120, align: .left, sortable: true),
     ]
-    static let hiddenByDefault: Set<String> = ["trackNumber", "bitrate", "dateAdded", "skipCount"]
+    static let hiddenByDefault: Set<String> = ["trackNumber", "bitrate", "dateAdded", "skipCount", "albumArtist", "composer", "lastPlayed"]
 
     init(store: LibraryStore, player: PlayerController) {
         self.store = store
@@ -122,8 +196,6 @@ final class TrackListController: NSViewController, NSTableViewDataSource, NSTabl
             if spec.sortable { c.sortDescriptorPrototype = NSSortDescriptor(key: spec.id, ascending: true) }
             table.addTableColumn(c)
         }
-        table.autosaveName = "GlirTrackTable"
-        table.autosaveTableColumns = true
         table.dataSource = self
         table.delegate = self
         table.target = self
@@ -144,7 +216,8 @@ final class TrackListController: NSViewController, NSTableViewDataSource, NSTabl
 
         scroll.documentView = table
         view = scroll
-        table.sortDescriptors = librarySort
+        applyOptions()
+        NotificationCenter.default.addObserver(self, selector: #selector(columnMoved), name: NSTableView.columnDidMoveNotification, object: table)
 
         let nc = NotificationCenter.default
         nc.addObserver(self, selector: #selector(libraryChanged), name: .libraryChanged, object: nil)
@@ -157,7 +230,7 @@ final class TrackListController: NSViewController, NSTableViewDataSource, NSTabl
 
     @objc private func libraryChanged() { reload(keepSelection: true) }
     @objc private func playlistsChanged(_ n: Notification) {
-        if case .playlist(let id) = source, (n.userInfo?["contents"] as? Int64) == id { reload(keepSelection: true) }
+        if case .playlist = source, n.userInfo?["contents"] != nil { reload(keepSelection: true) }
     }
     @objc private func playerChanged() {
         guard !displayed.isEmpty, let col = table.tableColumns.firstIndex(where: { $0.identifier.rawValue == "playing" }) else { return }
@@ -181,7 +254,10 @@ final class TrackListController: NSViewController, NSTableViewDataSource, NSTabl
                 return terms.allSatisfy { hay.range(of: $0, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
             }
         }
-        let sorts = table.sortDescriptors
+        browserBase = list
+        if let f = columnFilter { list = f.filter(list) }
+        var sorts = table.sortDescriptors
+        if let g = Self.groupKey(grouping) { sorts.insert(NSSortDescriptor(key: g, ascending: true), at: 0) }
         if !sorts.isEmpty {
             list.sort { a, b in
                 for sd in sorts {
@@ -199,49 +275,21 @@ final class TrackListController: NSViewController, NSTableViewDataSource, NSTabl
         }
         updateStatus()
         onDisplayedChange?(displayed)
+        onBrowserBaseChange?(browserBase)
     }
 
-    static func sortName(_ s: String) -> String {
-        let l = s.lowercased()
-        for p in ["the ", "a ", "an "] where l.hasPrefix(p) { return String(s.dropFirst(p.count)) }
-        return s
+    static func groupKey(_ g: ViewOptions.Grouping) -> String? {
+        switch g {
+        case .none: return nil
+        case .album: return "album"
+        case .artist: return "artist"
+        case .genre: return "genre"
+        case .year: return "year"
+        }
     }
 
-    static func cmp(_ a: String, _ b: String) -> ComparisonResult {
-        if a.isEmpty != b.isEmpty { return a.isEmpty ? .orderedDescending : .orderedAscending }   // blanks last
-        return a.localizedStandardCompare(b)
-    }
-    static func cmp<T: Comparable>(_ a: T, _ b: T) -> ComparisonResult {
-        a < b ? .orderedAscending : (a > b ? .orderedDescending : .orderedSame)
-    }
-
-    /// iTunes-style: sorting by artist groups albums, then disc/track order within each album.
     static func compare(_ a: Track, _ b: Track, key: String) -> ComparisonResult {
-        func albumOrder() -> ComparisonResult {
-            var r = cmp(sortName(a.album), sortName(b.album)); if r != .orderedSame { return r }
-            r = cmp(a.discNumber ?? 1, b.discNumber ?? 1); if r != .orderedSame { return r }
-            r = cmp(a.trackNumber ?? 0, b.trackNumber ?? 0); if r != .orderedSame { return r }
-            return cmp(a.title, b.title)
-        }
-        switch key {
-        case "title": return cmp(sortName(a.title), sortName(b.title))
-        case "artist":
-            let r = cmp(sortName(a.effectiveAlbumArtist), sortName(b.effectiveAlbumArtist))
-            return r != .orderedSame ? r : albumOrder()
-        case "album":
-            let r = albumOrder()
-            return r
-        case "duration": return cmp(a.duration, b.duration)
-        case "trackNumber": return cmp(a.trackNumber ?? 0, b.trackNumber ?? 0)
-        case "genre": let r = cmp(a.genre, b.genre); return r != .orderedSame ? r : compare(a, b, key: "artist")
-        case "year": let r = cmp(a.year ?? 0, b.year ?? 0); return r != .orderedSame ? r : compare(a, b, key: "artist")
-        case "rating": return cmp(a.rating, b.rating)
-        case "playCount": return cmp(a.playCount, b.playCount)
-        case "skipCount": return cmp(a.skipCount, b.skipCount)
-        case "bitrate": return cmp(a.bitrate, b.bitrate)
-        case "dateAdded": return cmp(a.dateAdded, b.dateAdded)
-        default: return .orderedSame
-        }
+        TrackSorting.compare(a, b, key: key)
     }
 
     var displayedTracks: [Track] { displayed }
@@ -348,13 +396,16 @@ final class TrackListController: NSViewController, NSTableViewDataSource, NSTabl
         case "skipCount": return t.skipCount > 0 ? "\(t.skipCount)" : ""
         case "bitrate": return t.bitrate > 0 ? "\(t.bitrate) kbps" : ""
         case "dateAdded": return dateFormatter.string(from: t.dateAdded)
+        case "albumArtist": return t.albumArtist
+        case "composer": return t.composer
+        case "lastPlayed": return t.lastPlayed.map { dateFormatter.string(from: $0) } ?? ""
         default: return ""
         }
     }
 
     func tableView(_ tableView: NSTableView, sortDescriptorsDidChange oldDescriptors: [NSSortDescriptor]) {
         guard !applyingSort else { return }
-        if isPlaylist { playlistSort = tableView.sortDescriptors } else { librarySort = tableView.sortDescriptors }
+        saveOptions()
         reload(keepSelection: true)
     }
 
@@ -403,11 +454,13 @@ final class TrackListController: NSViewController, NSTableViewDataSource, NSTabl
         let ids = rows.compactMap { displayed.indices.contains($0) ? displayed[$0].id : nil }
         guard !ids.isEmpty else { return }
         switch source {
+        case .playlist where !isManualPlaylist:
+            NSSound.beep()   // smart playlists and folders are computed
         case .playlist(let pid):
             let removing = Set(rows)
             let remaining = store.tracks(inPlaylist: pid).compactMap(\.id)
             // remove by occurrence when unsorted/unfiltered (duplicates allowed), else by id
-            if table.sortDescriptors.isEmpty && searchText.isEmpty {
+            if table.sortDescriptors.isEmpty && searchText.isEmpty && grouping == .none {
                 store.setTracks(remaining.enumerated().filter { !removing.contains($0.offset) }.map(\.element), inPlaylist: pid)
             } else {
                 let idSet = Set(ids)
@@ -463,6 +516,7 @@ final class TrackListController: NSViewController, NSTableViewDataSource, NSTabl
     @objc private func toggleColumn(_ item: NSMenuItem) {
         guard let c = item.representedObject as? NSTableColumn else { return }
         c.isHidden.toggle()
+        saveOptions()
     }
 
     // MARK: Menus
@@ -489,12 +543,12 @@ final class TrackListController: NSViewController, NSTableViewDataSource, NSTabl
         menu.addItem(withTitle: "Get Album Artwork", action: #selector(artworkClicked), keyEquivalent: "").target = self
         let addTo = NSMenuItem(title: "Add to Playlist", action: nil, keyEquivalent: "")
         let sub = NSMenu()
-        for p in store.playlists {
+        for p in store.manualPlaylists {
             let i = sub.addItem(withTitle: p.name, action: #selector(addToPlaylist(_:)), keyEquivalent: "")
             i.target = self
             i.tag = Int(p.id!)
         }
-        if store.playlists.isEmpty { sub.addItem(withTitle: "No Playlists", action: nil, keyEquivalent: "") }
+        if store.manualPlaylists.isEmpty { sub.addItem(withTitle: "No Playlists", action: nil, keyEquivalent: "") }
         addTo.submenu = sub
         menu.addItem(addTo)
         let rating = NSMenuItem(title: "My Rating", action: nil, keyEquivalent: "")
@@ -515,8 +569,10 @@ final class TrackListController: NSViewController, NSTableViewDataSource, NSTabl
         menu.addItem(.separator())
         menu.addItem(withTitle: "Show in Finder", action: #selector(showInFinder), keyEquivalent: "").target = self
         menu.addItem(.separator())
-        menu.addItem(withTitle: isPlaylist ? "Remove from Playlist" : "Remove from Library…",
-                     action: #selector(delete(_:)), keyEquivalent: "").target = self
+        if !isPlaylist || isManualPlaylist {
+            menu.addItem(withTitle: isPlaylist ? "Remove from Playlist" : "Remove from Library…",
+                         action: #selector(delete(_:)), keyEquivalent: "").target = self
+        }
     }
 
     // MARK: Drag & drop
@@ -536,11 +592,11 @@ final class TrackListController: NSViewController, NSTableViewDataSource, NSTabl
         let hasTracks = types.contains(.trackID) || types.contains(.trackIDList)
         if fromSelf {
             // reorder: only in an unsorted, unfiltered playlist
-            guard isPlaylist, table.sortDescriptors.isEmpty, searchText.isEmpty else { return [] }
+            guard isManualPlaylist, table.sortDescriptors.isEmpty, grouping == .none, searchText.isEmpty else { return [] }
             tableView.setDropRow(row, dropOperation: .above)
             return .move
         }
-        if hasTracks { return isPlaylist ? .copy : [] }
+        if hasTracks { return isManualPlaylist ? .copy : [] }
         tableView.setDropRow(-1, dropOperation: .on)   // whole-table highlight for file imports
         return .copy
     }
@@ -550,7 +606,7 @@ final class TrackListController: NSViewController, NSTableViewDataSource, NSTabl
         let pb = info.draggingPasteboard
         let ids = droppedTrackIds(pb)
         let fromSelf = (info.draggingSource as? NSTableView) === table
-        if fromSelf, case .playlist(let pid) = source {
+        if fromSelf, isManualPlaylist, case .playlist(let pid) = source {
             let moving = table.selectedRowIndexes
             var order = displayed.compactMap(\.id)
             let movingIds = moving.map { order[$0] }
@@ -560,11 +616,11 @@ final class TrackListController: NSViewController, NSTableViewDataSource, NSTabl
             store.setTracks(order, inPlaylist: pid)
             return true
         }
-        if !ids.isEmpty, case .playlist(let pid) = source { store.add(ids, toPlaylist: pid); return true }
+        if !ids.isEmpty, case .playlist(let pid) = source, isManualPlaylist { store.add(ids, toPlaylist: pid); return true }
         let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
         guard !urls.isEmpty else { return false }
         switch source {
-        case .playlist(let pid): store.importURLs(urls, addTo: pid)
+        case .playlist(let pid): store.importURLs(urls, addTo: isManualPlaylist ? pid : nil)
         case .audiobooks: store.importURLs(urls, kind: .audiobook)
         default: store.importURLs(urls)
         }

@@ -127,3 +127,40 @@ final class EditorTests: XCTestCase {
         XCTAssertEqual(ID3Reader.read(url: u)?.title, "Café")
     }
 }
+
+final class ExtendedTagEditTests: XCTestCase {
+    func testEditPreservesFileOnlySortFieldsAndWritesNew() throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("glir-ext-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let db = try LibraryDatabase()
+        var tag = ID3Tag(); tag.title = "Song"; tag.artist = "The Band"; tag.album = "Alb"; tag.sortArtist = "Band, The"; tag.lyrics = "hello"
+        var t = Track(relativePath: "The Band/Alb/Song.mp3"); t.title = "Song"; t.artist = "The Band"; t.album = "Alb"
+        let u = tmp.appendingPathComponent(t.relativePath)
+        try FileManager.default.createDirectory(at: u.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try (ID3Writer.build(tag) + Data([0xFF, 0xFB, 0x90, 0x64] + Array(repeating: UInt8(7), count: 64))).write(to: u)
+        t = try db.insert(t)   // library doesn't know the file's sort/lyrics yet
+        var e = TrackEdit(); e.grouping = "Set A"; e.bpm = .some(120); e.sortAlbum = "Aaa"
+        let out = try LibraryEditor(db: db, mediaRoot: tmp).apply(e, to: [t])
+        let read = try XCTUnwrap(ID3Reader.read(url: tmp.appendingPathComponent(out[0].relativePath)))
+        XCTAssertEqual(read.sortArtist, "Band, The")
+        XCTAssertEqual(read.lyrics, "hello")
+        XCTAssertEqual(read.grouping, "Set A"); XCTAssertEqual(read.bpm, 120); XCTAssertEqual(read.sortAlbum, "Aaa")
+        XCTAssertEqual(try db.track(id: t.id!)?.sortArtist, "Band, The")
+        XCTAssertEqual(try db.backfillExtendedTags(mediaRoot: tmp), 0)
+    }
+
+    func testBackfillReadsFiles() throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("glir-bf-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let db = try LibraryDatabase()
+        var tag = ID3Tag(); tag.title = "S"; tag.sortTitle = "Ess"; tag.bpm = 99
+        var t = Track(relativePath: "s.mp3")
+        try (ID3Writer.build(tag) + Data([0xFF, 0xFB, 0x90, 0x64])).write(to: tmp.appendingPathComponent("s.mp3"))
+        t = try db.insert(t)
+        XCTAssertEqual(try db.backfillExtendedTags(mediaRoot: tmp), 1)
+        let b = try XCTUnwrap(db.track(id: t.id!))
+        XCTAssertEqual(b.sortTitle, "Ess"); XCTAssertEqual(b.bpm, 99)
+    }
+}

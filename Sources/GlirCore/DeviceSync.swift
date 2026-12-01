@@ -268,12 +268,18 @@ public enum SyncPlanner {
         let pool = s.onlyChecked ? music.filter(\.enabled) : music
         var chosen: [Track]
         var lists: [(Playlist, [Int64])]
+        // Folders aren't written to the device as files; picking a folder picks everything inside it.
+        let allLists = playlists.map(\.0)
+        var wanted = s.playlistIds
+        for id in s.playlistIds where allLists.first(where: { $0.id == id })?.isFolder == true {
+            wanted.formUnion(PlaylistResolver.descendants(of: id, in: allLists))
+        }
         switch s.scope {
         case .everything:
             chosen = pool
-            lists = playlists
+            lists = playlists.filter { !$0.0.isFolder }
         case .selected:
-            lists = playlists.filter { s.playlistIds.contains($0.0.id ?? -1) }
+            lists = playlists.filter { !$0.0.isFolder && wanted.contains($0.0.id ?? -1) }
             let inLists = Set(lists.flatMap(\.1))
             chosen = pool.filter { t in
                 inLists.contains(t.id ?? -1) || s.artists.contains(t.effectiveAlbumArtist)

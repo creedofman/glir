@@ -11,6 +11,7 @@ enum Source: Equatable {
 
 extension NSPasteboard.PasteboardType {
     static let trackID = NSPasteboard.PasteboardType("local.alex.glir.track-id")
+    static let playlistID = NSPasteboard.PasteboardType("local.alex.glir.playlist-id")
 }
 
 final class SourceNode: NSObject {
@@ -18,6 +19,9 @@ final class SourceNode: NSObject {
     let kind: Kind
     var title: String
     var children: [SourceNode] = []
+    var playlist: Playlist?
+    var isFolder: Bool { playlist?.isFolder == true }
+    var isSmart: Bool { playlist?.isSmart == true }
     init(_ kind: Kind, _ title: String) { self.kind = kind; self.title = title }
 }
 
@@ -54,6 +58,10 @@ final class SourceListController: NSViewController, NSOutlineViewDataSource, NSO
         devicesHeader.children.isEmpty ? [libraryHeader, playlistsHeader] : [libraryHeader, devicesHeader, playlistsHeader]
     }
     private(set) var selected: Source = .library
+    var onEditSmart: ((Int64) -> Void)?
+    /// Folders the user collapsed (everything else is expanded).
+    private var collapsedFolders: Set<Int64> = []
+    private var rebuilding = false
 
     init(store: LibraryStore, devices: DeviceManager, cds: CDManager) {
         self.store = store
@@ -84,7 +92,7 @@ final class SourceListController: NSViewController, NSOutlineViewDataSource, NSO
         outline.dataSource = self
         outline.delegate = self
         outline.floatsGroupRows = false
-        outline.registerForDraggedTypes([.trackID, .trackIDList, .fileURL])
+        outline.registerForDraggedTypes([.trackID, .trackIDList, .fileURL, .playlistID])
         outline.setDraggingSourceOperationMask(.copy, forLocal: false)
         let menu = NSMenu()
         menu.delegate = self
@@ -125,11 +133,22 @@ final class SourceListController: NSViewController, NSOutlineViewDataSource, NSO
     }
 
     private func rebuild() {
-        playlistsHeader.children = store.playlists.map { SourceNode(.playlist($0.id!), $0.name) }
+        func nodes(_ parent: Int64?) -> [SourceNode] {
+            PlaylistResolver.children(of: parent, in: store.playlists).map { p in
+                let n = SourceNode(.playlist(p.id!), p.name)
+                n.playlist = p
+                if p.isFolder { n.children = nodes(p.id) }
+                return n
+            }
+        }
+        rebuilding = true
+        defer { rebuilding = false }
+        playlistsHeader.children = nodes(nil)
         devicesHeader.children = cds.orderedVolumes.compactMap { url in cds.session(url).map { SourceNode(.cd(url), cdTitle($0)) } }
             + devices.devices.map { SourceNode(.device($0.volume), $0.displayName) }
         outline.reloadData()
-        outline.expandItem(nil, expandChildren: true)
+        expandAll(playlistsHeader.children)
+        for h in roots { outline.expandItem(h) }
         // keep selection (or fall back to library if the playlist/device vanished)
         switch selected {
         case .playlist(let id) where !store.playlists.contains(where: { $0.id == id }): select(.library)
@@ -139,17 +158,53 @@ final class SourceListController: NSViewController, NSOutlineViewDataSource, NSO
         }
     }
 
+    private func expandAll(_ nodes: [SourceNode]) {
+        for n in nodes where n.isFolder {
+            if case .playlist(let id) = n.kind, !collapsedFolders.contains(id) {
+                expandAll(n.children)   // children first isn't needed; expansion is by item
+            }
+        }
+        for n in nodes where n.isFolder {
+            if case .playlist(let id) = n.kind, !collapsedFolders.contains(id) { outline.expandItem(n) }
+        }
+    }
+
+    func outlineViewItemDidExpand(_ n: Notification) {
+        guard !rebuilding, let node = n.userInfo?["NSObject"] as? SourceNode, case .playlist(let id) = node.kind else { return }
+        collapsedFolders.remove(id)
+    }
+    func outlineViewItemDidCollapse(_ n: Notification) {
+        guard !rebuilding, let node = n.userInfo?["NSObject"] as? SourceNode, case .playlist(let id) = node.kind else { return }
+        collapsedFolders.insert(id)
+    }
+
+    private func findNode(_ id: Int64, in nodes: [SourceNode]) -> SourceNode? {
+        for n in nodes {
+            if n.kind == .playlist(id) { return n }
+            if let f = findNode(id, in: n.children) { return f }
+        }
+        return nil
+    }
+
     func select(_ s: Source, notify: Bool = true) {
         let node: SourceNode? = {
             switch s {
             case .library: return musicNode
             case .audiobooks: return audiobooksNode
-            case .playlist(let id): return playlistsHeader.children.first { $0.kind == .playlist(id) }
+            case .playlist(let id): return findNode(id, in: playlistsHeader.children)
             case .device(let url): return devicesHeader.children.first { $0.kind == .device(url) }
             case .cd(let url): return devicesHeader.children.first { $0.kind == .cd(url) }
             }
         }()
         guard let node else { return }
+        // reveal the row if it sits inside a collapsed folder
+        if case .playlist(let id) = s, let p = store.playlist(id) {
+            var parent = p.parentId
+            while let pid = parent, let pn = findNode(pid, in: playlistsHeader.children) {
+                collapsedFolders.remove(pid); outline.expandItem(pn)
+                parent = store.playlist(pid)?.parentId
+            }
+        }
         let row = outline.row(forItem: node)
         if row >= 0 { outline.selectRowIndexes([row], byExtendingSelection: false) }
         selected = s
@@ -158,7 +213,7 @@ final class SourceListController: NSViewController, NSOutlineViewDataSource, NSO
 
     func beginRename(playlist id: Int64) {
         select(.playlist(id))
-        guard let node = playlistsHeader.children.first(where: { $0.kind == .playlist(id) }) else { return }
+        guard let node = findNode(id, in: playlistsHeader.children) else { return }
         let row = outline.row(forItem: node)
         if row >= 0 { outline.editColumn(0, row: row, with: nil, select: true) }
     }
@@ -171,10 +226,13 @@ final class SourceListController: NSViewController, NSOutlineViewDataSource, NSO
     func outlineView(_ o: NSOutlineView, child index: Int, ofItem item: Any?) -> Any {
         (item as? SourceNode)?.children[index] ?? roots[index]
     }
-    func outlineView(_ o: NSOutlineView, isItemExpandable item: Any) -> Bool { (item as! SourceNode).kind == .header }
+    func outlineView(_ o: NSOutlineView, isItemExpandable item: Any) -> Bool {
+        let n = item as! SourceNode
+        return n.kind == .header || n.isFolder
+    }
     func outlineView(_ o: NSOutlineView, isGroupItem item: Any) -> Bool { (item as! SourceNode).kind == .header }
     func outlineView(_ o: NSOutlineView, shouldSelectItem item: Any) -> Bool { (item as! SourceNode).kind != .header }
-    func outlineView(_ o: NSOutlineView, shouldShowOutlineCellForItem item: Any) -> Bool { false }
+    func outlineView(_ o: NSOutlineView, shouldShowOutlineCellForItem item: Any) -> Bool { (item as! SourceNode).isFolder }
     func outlineView(_ o: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? { AquaRowView() }
     func outlineView(_ o: NSOutlineView, heightOfRowByItem item: Any) -> CGFloat {
         (item as! SourceNode).kind == .header ? 22 : 20
@@ -199,6 +257,8 @@ final class SourceListController: NSViewController, NSOutlineViewDataSource, NSO
             return cell
         }
         var symbol = node.kind == .library ? "music.note" : "music.note.list"
+        if node.isFolder { symbol = "folder" }
+        if node.isSmart { symbol = "gearshape" }
         if case .device = node.kind { symbol = NSImage(systemSymbolName: "ipod", accessibilityDescription: nil) != nil ? "ipod" : "externaldrive.fill" }
         if case .cd = node.kind { symbol = "opticaldisc" }
         if node.kind == .audiobooks { symbol = "book.closed" }
@@ -219,6 +279,22 @@ final class SourceListController: NSViewController, NSOutlineViewDataSource, NSO
         var trailing = cell.trailingAnchor
         var ejectURL: URL?
         var busy = false
+        if node.isSmart, case .playlist(let pid) = node.kind {
+            let gear = NSButton(image: NSImage(systemSymbolName: "gearshape.fill", accessibilityDescription: "Edit Smart Playlist")!,
+                                target: self, action: #selector(gearClicked(_:)))
+            gear.isBordered = false
+            gear.toolTip = "Edit Smart Playlist…"
+            gear.translatesAutoresizingMaskIntoConstraints = false
+            gear.contentTintColor = NSColor(white: 0.3, alpha: 1)
+            gear.tag = Int(pid)
+            cell.addSubview(gear)
+            NSLayoutConstraint.activate([
+                gear.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -6),
+                gear.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
+                gear.widthAnchor.constraint(equalToConstant: 16),
+            ])
+            trailing = gear.leadingAnchor
+        }
         if case .device(let url) = node.kind { ejectURL = url; busy = devices.syncingVolume == url }
         if case .cd(let url) = node.kind { ejectURL = url; busy = cds.session(url)?.isRipping ?? false }
         if let url = ejectURL {
@@ -262,6 +338,9 @@ final class SourceListController: NSViewController, NSOutlineViewDataSource, NSO
         onSelect?(selected)
     }
 
+    @objc private func gearClicked(_ b: NSButton) { onEditSmart?(Int64(b.tag)) }
+    @objc private func editSmartMenu() { if let id = clickedPlaylist() { onEditSmart?(id) } }
+
     @objc private func ejectClicked(_ b: NSButton) {
         guard let path = b.identifier?.rawValue else { return }
         let url = URL(fileURLWithPath: path, isDirectory: true)
@@ -299,8 +378,9 @@ final class SourceListController: NSViewController, NSOutlineViewDataSource, NSO
         guard let node = outline.item(atRow: row) as? SourceNode else { return }
         switch node.kind {
         case .playlist:
+            if node.isSmart { menu.addItem(withTitle: "Edit Smart Playlist…", action: #selector(editSmartMenu), keyEquivalent: "").target = self }
             menu.addItem(withTitle: "Rename", action: #selector(renameClicked), keyEquivalent: "").target = self
-            menu.addItem(withTitle: "Delete Playlist", action: #selector(deleteClicked), keyEquivalent: "").target = self
+            menu.addItem(withTitle: node.isFolder ? "Delete Folder" : "Delete Playlist", action: #selector(deleteClicked), keyEquivalent: "").target = self
         case .cd(let url):
             let imp = menu.addItem(withTitle: "Import CD", action: #selector(importCDMenu(_:)), keyEquivalent: "")
             imp.target = self
@@ -349,7 +429,7 @@ final class SourceListController: NSViewController, NSOutlineViewDataSource, NSO
     @objc func deleteClicked() {
         guard let id = clickedPlaylist(), let p = store.playlists.first(where: { $0.id == id }) else { return }
         let a = NSAlert()
-        a.messageText = "Delete the playlist “\(p.name)”?"
+        a.messageText = p.isFolder ? "Delete the folder “\(p.name)” and everything in it?" : "Delete the playlist “\(p.name)”?"
         a.informativeText = "The songs stay in your library."
         a.addButton(withTitle: "Delete")
         a.addButton(withTitle: "Cancel")
@@ -360,6 +440,19 @@ final class SourceListController: NSViewController, NSOutlineViewDataSource, NSO
         if event.keyCode == 51 || event.keyCode == 117 { deleteClicked() } else { super.keyDown(with: event) }
     }
 
+    // MARK: Drags
+
+    func outlineView(_ o: NSOutlineView, pasteboardWriterForItem item: Any) -> NSPasteboardWriting? {
+        guard let node = item as? SourceNode, case .playlist(let id) = node.kind else { return nil }
+        let pi = NSPasteboardItem()
+        pi.setString(String(id), forType: .playlistID)
+        return pi
+    }
+
+    private func draggedPlaylistId(_ pb: NSPasteboard) -> Int64? {
+        pb.pasteboardItems?.lazy.compactMap { $0.string(forType: .playlistID) }.compactMap { Int64($0) }.first
+    }
+
     // MARK: Drops
 
     func outlineView(_ o: NSOutlineView, validateDrop info: NSDraggingInfo, proposedItem item: Any?,
@@ -367,11 +460,29 @@ final class SourceListController: NSViewController, NSOutlineViewDataSource, NSO
         guard let node = item as? SourceNode else { return [] }
         let types = info.draggingPasteboard.types ?? []
         let hasTracks = types.contains(.trackID) || types.contains(.trackIDList)
+        if types.contains(.playlistID) {   // a playlist or folder being dragged
+            guard let dragged = draggedPlaylistId(info.draggingPasteboard) else { return [] }
+            switch node.kind {
+            case .playlist(let target) where node.isFolder:
+                guard PlaylistResolver.canMove(dragged, toParent: target, in: store.playlists) else { return [] }
+                o.setDropItem(node, dropChildIndex: NSOutlineViewDropOnItemIndex)
+                return .move
+            case .header where node === playlistsHeader:
+                o.setDropItem(node, dropChildIndex: NSOutlineViewDropOnItemIndex)
+                return .move
+            case .device(let url):
+                guard devices.device(at: url)?.isSetUp == true else { return [] }
+                o.setDropItem(node, dropChildIndex: NSOutlineViewDropOnItemIndex)
+                return .copy
+            default: return []
+            }
+        }
         switch node.kind {
         case .audiobooks:   // files → import as audiobooks; songs → mark them as audiobooks
             o.setDropItem(node, dropChildIndex: NSOutlineViewDropOnItemIndex)
             return .copy
         case .playlist:
+            guard !node.isFolder, !node.isSmart else { return [] }   // only hand-made playlists take songs
             o.setDropItem(node, dropChildIndex: NSOutlineViewDropOnItemIndex)
             return .copy
         case .library:
@@ -395,6 +506,18 @@ final class SourceListController: NSViewController, NSOutlineViewDataSource, NSO
     func outlineView(_ o: NSOutlineView, acceptDrop info: NSDraggingInfo, item: Any?, childIndex index: Int) -> Bool {
         guard let node = item as? SourceNode else { return false }
         let pb = info.draggingPasteboard
+        if let dragged = draggedPlaylistId(pb) {
+            switch node.kind {
+            case .playlist(let target): return store.movePlaylist(dragged, toParent: target)
+            case .header: return store.movePlaylist(dragged, toParent: nil)
+            case .device(let url):   // a smart playlist / folder dropped on a device → its current songs
+                let ids = store.trackIds(inPlaylist: dragged)
+                guard !ids.isEmpty else { return false }
+                devices.addManually(ids, to: url)
+                return true
+            default: return false
+            }
+        }
         let ids = droppedTrackIds(pb)
         let urls = ids.isEmpty ? (pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []) : []
         var target: Int64?

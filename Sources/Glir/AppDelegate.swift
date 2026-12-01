@@ -27,6 +27,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.appearance = NSAppearance(named: .aqua)
         do {
             store = try LibraryStore()
+            // One-time: read sort fields / grouping / BPM / lyrics from files added before the library stored them.
+            if !LibraryPaths.isTestMode, !UserDefaults.standard.bool(forKey: "extendedTagsBackfilled") {
+                let db = store.db
+                Task.detached {
+                    let n = (try? db.backfillExtendedTags(mediaRoot: LibraryPaths.media)) ?? -1
+                    await MainActor.run {
+                        if n >= 0 { UserDefaults.standard.set(true, forKey: "extendedTagsBackfilled") }
+                        if n > 0 { self.store.reloadTracks() }
+                        log("extended tag backfill: \(n) tracks")
+                    }
+                }
+            }
         } catch {
             log("library open failed: \(error)")
             let a = NSAlert(error: error)
@@ -101,8 +113,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if env("GLIR_DEMO_LOOKUP") == "1" { lookupTour(base); return }
         if env("GLIR_DEMO_CD") != nil { cdTour(base); return }
         if env("GLIR_DEMO_ALBUMS") != nil { albumsTour(base); return }
+        if env("GLIR_DEMO_SMART") != nil { smartTour(base); return }
         if env("GLIR_DEMO_PLAYBACK") != nil { playbackTour(base); return }
         if env("GLIR_DEMO_SOUND") != nil { soundTour(base); return }
+        if env("GLIR_DEMO_ORG") != nil { orgTour(base); return }
         later(1.2) { shot("1-importing.png") }
         var token: NSObjectProtocol?
         token = NotificationCenter.default.addObserver(forName: .importFinished, object: nil, queue: .main) { [weak self] _ in
@@ -286,6 +300,132 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func env(_ k: String) -> String? { ProcessInfo.processInfo.environment[k] }
 
+    /// Library organisation (M2b): GLIR_IMPORT=<music> GLIR_DEMO_ORG=1 GLIR_DEMO_DIR=<out>
+    private func orgTour(_ base: URL) {
+        func later(_ s: Double, _ f: @escaping @MainActor () -> Void) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + s) { MainActor.assumeIsolated { f() } }
+        }
+        func shot(_ n: String) { snapshotWindow(to: base.appendingPathComponent(n)) }
+        func infoShot(_ n: String) {
+            if let win = NSApp.windows.first(where: { $0 is NSPanel && $0.isVisible }) { snapshot(win, to: base.appendingPathComponent(n)) }
+        }
+        let w = mainWindow!
+        var token: NSObjectProtocol?
+        token = NotificationCenter.default.addObserver(forName: .importFinished, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated {
+                if let token { NotificationCenter.default.removeObserver(token) }
+                // sort fields, BPM, lyrics, ratings
+                if let first = self.store.tracks.first(where: { $0.artist == "The Paper Lanterns" }) {
+                    var e = TrackEdit()
+                    e.sortArtist = "Zz Lanterns, The Paper"; e.grouping = "Harbor Suite"; e.bpm = .some(96)
+                    e.lyrics = "Verse one\nThe light goes round\n\nVerse two\nAnd we come home"
+                    self.store.applyEdit(e, to: [first])
+                }
+                let signal = self.store.tracks.filter { $0.album == "Signal Fires" }
+                if let k = signal.first.map({ albumKey($0) }) { self.store.setAlbumRating(80, key: k) }
+                var r = TrackEdit(); r.rating = 60
+                self.store.applyEdit(r, to: self.store.tracks.filter { $0.album == "Harbor Lights" }.prefix(3).map { $0 })
+                later(2) {
+                    log("sorted artists: " + Array(self.store.tracks.sorted { TrackSorting.compare($0, $1, key: "artist") == .orderedAscending }.map(\.artist).reduce(into: [String]()) { if $0.last != $1 { $0.append($1) } }).joined(separator: " | "))
+                    w.setViewModeForDemo(3)
+                    later(1) {
+                        shot("30-artists.png"); w.setViewModeForDemo(4)
+                        later(1) {
+                            shot("31-genres.png"); w.setViewModeForDemo(0)
+                            w.toggleColumnBrowser(nil)
+                            later(1) {
+                                shot("32-column-browser.png")
+                                w.columnBrowser.setSelection(.init(genre: "Indie Rock", artist: "The Paper Lanterns"))
+                                later(1) {
+                                    shot("33-column-browser-filtered.png")
+                                    log("column browser filtered rows: \(w.trackList.displayedTracks.count)")
+                                    w.toggleColumnBrowser(nil)
+                                    w.setViewModeForDemo(1)
+                                    later(1) {
+                                        shot("34-album-list-ratings.png")
+                                        w.setViewModeForDemo(0)
+                                        let list = w.trackList
+                                        let row = list.displayed.firstIndex { $0.grouping == "Harbor Suite" } ?? 0
+                                        list.table.selectRowIndexes([row], byExtendingSelection: false)
+                                        w.getInfo(nil)
+                                        let tabs = ["Details", "Artwork", "Lyrics", "Options", "Sorting", "File"]
+                                        for (i, t) in tabs.enumerated() {
+                                            later(1 + Double(i) * 1.2) { w.infoWindow.select(tab: t); later(0.5) { infoShot("40-info-\(i)-\(t.lowercased()).png") } }
+                                        }
+                                        later(1 + Double(tabs.count) * 1.2 + 0.5) {
+                                            let album = list.displayed.indices.filter { list.displayed[$0].album == "Signal Fires" }
+                                            list.table.selectRowIndexes(IndexSet(album), byExtendingSelection: false)
+                                            w.getInfo(nil)
+                                            w.infoWindow.select(tab: "Details")
+                                            later(1) { infoShot("47-info-multi.png"); log("demo done") }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Smart playlists, folders, View Options: GLIR_IMPORT=<music> GLIR_DEMO_SMART=1
+    private func smartTour(_ base: URL) {
+        func later(_ s: Double, _ f: @escaping @MainActor () -> Void) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + s) { MainActor.assumeIsolated { f() } }
+        }
+        let w = mainWindow!
+        var token: NSObjectProtocol?
+        token = NotificationCenter.default.addObserver(forName: .importFinished, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated {
+                if let token { NotificationCenter.default.removeObserver(token) }
+                for (i, var t) in self.store.tracks.enumerated() {
+                    t.playCount = (i * 7) % 23
+                    t.rating = [0, 60, 80, 100, 0, 80, 40][i % 7]
+                    t.dateAdded = Date().addingTimeInterval(-Double(i % 40) * 86400)
+                    try? self.store.db.update(t)
+                }
+                self.store.reloadTracks()
+                let ids = self.store.tracks.compactMap(\.id)
+                let folder = self.store.createFolder(name: "Mixes")!
+                let road = self.store.createPlaylist(name: "Road Trip", trackIds: stride(from: 0, to: ids.count, by: 3).map { ids[$0] })!
+                self.store.movePlaylist(road.id!, toParent: folder.id)
+                var top = SmartPlaylist(rules: SmartGroup(matchAll: true, nodes: [
+                    .rule(.number(.rating, .greaterThan, 60)),
+                    .group(SmartGroup(matchAll: false, nodes: [.rule(.last(.dateAdded, 4, .weeks)), .rule(.number(.playCount, .greaterThan, 10))])),
+                ]), limit: SmartLimit(value: 25, unit: .songs, selectedBy: .mostPlayed))
+                top.matchOnlyChecked = true
+                let smart = self.store.createSmartPlaylist(name: "Top Rated", smart: top, parentId: folder.id)!
+                let recent = self.store.createSmartPlaylist(name: "Recently Added", smart: SmartPlaylist(
+                    rules: SmartGroup(nodes: [.rule(.last(.dateAdded, 2, .weeks))])))!
+                self.store.createFolder(name: "Empty Folder")
+                log("smart 'Top Rated' = \(self.store.trackIds(inPlaylist: smart.id!).count) songs; 'Recently Added' = \(self.store.trackIds(inPlaylist: recent.id!).count); folder Mixes = \(self.store.trackIds(inPlaylist: folder.id!).count) (road \(self.store.trackIds(inPlaylist: road.id!).count))")
+                w.sourceList.select(.playlist(folder.id!))
+                later(1.5) {
+                    log("folder shows \(w.trackList.displayedTracks.count) rows")
+                    self.snapshotWindow(to: base.appendingPathComponent("30-sidebar-folder-smart.png"))
+                    w.editSmartPlaylist(smart.id!)
+                    later(1) {
+                        let ed = w.smartEditor!.window
+                        self.snapshot(ed, to: base.appendingPathComponent("31-rule-editor.png"))
+                        w.window?.endSheet(ed)
+                        w.smartEditor = nil
+                        w.sourceList.select(.playlist(smart.id!))
+                        later(0.5) {
+                            w.showViewOptions(nil)
+                            later(0.8) {
+                                let vo = w.viewOptionsSheet!.window
+                                self.snapshot(vo, to: base.appendingPathComponent("32-view-options.png"))
+                                w.window?.endSheet(vo)
+                                log("demo done")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     /// Album views + audiobooks: GLIR_IMPORT=<music> GLIR_DEMO_ALBUMS=<books dir> [GLIR_DEMO_DEVICE=/Volumes/GLIRTEST]
     private func albumsTour(_ base: URL) {
         func later(_ s: Double, _ f: @escaping @MainActor () -> Void) {
@@ -452,6 +592,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func snapshot(_ win: NSWindow, to url: URL) {
         guard let frameView = win.contentView?.superview else { return }
+        win.layoutIfNeeded(); win.displayIfNeeded()
         let b = frameView.bounds
         guard let rep = frameView.bitmapImageRepForCachingDisplay(in: b) else { return }
         frameView.cacheDisplay(in: b, to: rep)
@@ -509,6 +650,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ])
         _ = submenu("File", [
             item("New Playlist", #selector(MainWindowController.newPlaylist(_:)), "n", target: w),
+            item("New Smart Playlist…", #selector(MainWindowController.newSmartPlaylist(_:)), "n", [.command, .option], target: w),
+            item("New Playlist Folder", #selector(MainWindowController.newPlaylistFolder(_:)), "n", [.command, .option, .shift], target: w),
             item("New Playlist from Selection", #selector(MainWindowController.newPlaylistFromSelection(_:)), "n", [.command, .shift], target: w),
             .separator(),
             item("Add to Library…", #selector(MainWindowController.addToLibrary(_:)), "o", target: w),
@@ -532,9 +675,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             item("Find", #selector(MainWindowController.focusSearch(_:)), "f", target: w),
         ])
         _ = submenu("View", [
-            item("as List", #selector(MainWindowController.setViewMode(_:)), "3", [.command, .option], target: w).tagged(0),
+            item("as Songs", #selector(MainWindowController.setViewMode(_:)), "3", [.command, .option], target: w).tagged(0),
             item("as Album List", #selector(MainWindowController.setViewMode(_:)), "4", [.command, .option], target: w).tagged(1),
             item("as Grid", #selector(MainWindowController.setViewMode(_:)), "5", [.command, .option], target: w).tagged(2),
+            item("as Artists", #selector(MainWindowController.setViewMode(_:)), "6", [.command, .option], target: w).tagged(3),
+            item("as Genres", #selector(MainWindowController.setViewMode(_:)), "7", [.command, .option], target: w).tagged(4),
+            item("as Composers", #selector(MainWindowController.setViewMode(_:)), "8", [.command, .option], target: w).tagged(5),
+            .separator(),
+            item("Column Browser", #selector(MainWindowController.toggleColumnBrowser(_:)), "b", target: w),
+            .separator(),
+            item("View Options…", #selector(MainWindowController.showViewOptions(_:)), "j", target: w),
             .separator(),
             item("Show Equalizer", #selector(MainWindowController.showEqualizer(_:)), "e", [.command, .option], target: w),
         ])
