@@ -1,0 +1,6 @@
+# SHA-256 of the pinned downloads, keyed by the local names used in scripts/fetch-ffmpeg.sh.
+# Computed from an actual download on 2026-12-01.
+9962f7b3c01af9ac89673c91df9ef998343a280ac0857c295e2d2a301820598a  ffmpeg-x86_64.zip
+fe81b028c213d6387a5c6b315692b3ceddcd31eb6dae55bbcae257a862573918  ffprobe-x86_64.zip
+2d645bb619ba294ae7a4f7a01aa251d549610bfdcd82c7ec03fc963afcb59d5a  ffmpeg-arm64.zip
+32e8c86f5373dacdfddb30724342b11ef07dfdbfaa2f8062912e8d719f979c7e  ffprobe-arm64.zip

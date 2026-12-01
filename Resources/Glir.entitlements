@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <!--
+    Hardened runtime with no exceptions and no App Sandbox (Developer ID distribution).
+    No JIT, no unsigned memory, no library-validation opt-out: Glir loads only its own signed code
+    and runs the bundled ffmpeg/ffprobe/fpcalc as separate processes. Add entitlements here only
+    when a feature provably needs one. A sandboxed Mac App Store build is a separate future milestone.
+  -->
+</dict></plist>

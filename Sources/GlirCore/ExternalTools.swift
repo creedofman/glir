@@ -8,10 +8,14 @@ public enum ExternalTools {
     /// Extra places to look first (tests point this at the repo's vendor/ folder).
     public static var extraDirs: [String] = []
 
+    /// Directories searched, in order: extraDirs (tests), the app bundle's Resources, then system locations.
+    public static func searchOrder(bundleDir: String? = Bundle.main.resourcePath) -> [String] {
+        extraDirs + (bundleDir.map { [$0] } ?? []) + searchDirs
+    }
+
     /// Tools bundled inside Glir.app (Contents/Resources) win over system ones.
-    public static func find(_ name: String) -> URL? {
-        let bundled = Bundle.main.resourcePath.map { [$0] } ?? []
-        for d in extraDirs + bundled + searchDirs {
+    public static func find(_ name: String, bundleDir: String? = Bundle.main.resourcePath) -> URL? {
+        for d in searchOrder(bundleDir: bundleDir) {
             let p = d + "/" + name
             if FileManager.default.isExecutableFile(atPath: p) { return URL(fileURLWithPath: p) }
         }
@@ -32,7 +36,7 @@ public enum ExternalTools {
         case failed(String, String)
         public var errorDescription: String? {
             switch self {
-            case .missing(let t): return "\(t) was not found. Install it with: brew install ffmpeg"
+            case .missing(let t): return "\(t) was not found. Reinstall Glir, or run: brew install ffmpeg"
             case .failed(let t, let err): return "\(t) failed: \(err)"
             }
         }

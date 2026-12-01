@@ -8,3 +8,6 @@ vendor/fpcalc
 *.key
 *.secret
 secrets.*
+dist/
+vendor/ffmpeg
+vendor/ffprobe

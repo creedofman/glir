@@ -7,11 +7,16 @@ Glir's own source code, icon and branding are MIT-licensed (see `LICENSE`). Glir
 |---|---|---|
 | [GRDB.swift](https://github.com/groue/GRDB.swift) | SQLite database for the library | MIT. Fetched by Swift Package Manager; version pinned in `Package.resolved`. |
 
-## External tools (not included in this repository)
-| Tool | Use | License | How Glir gets it |
+## Bundled tools (inside Glir.app and the release DMG; not in this repository)
+Release builds run these as separate programs and ship them unmodified. `scripts/fetch-ffmpeg.sh` and `scripts/fetch-fpcalc.sh` download pinned versions and verify their SHA-256 (`vendor/ffmpeg.sha256`, and in the script) before bundling; they are git-ignored.
+| Tool | Use | License | Source |
 |---|---|---|---|
-| [FFmpeg](https://ffmpeg.org) with LAME | Converting to MP3 and ripping CDs | LGPL/GPL, depending on the build | You install it (`brew install ffmpeg`). Glir runs it as a separate program. |
-| [Chromaprint](https://github.com/acoustid/chromaprint) `fpcalc` | Audio fingerprints for Identify by Sound | LGPL 2.1 (the release binary also contains FFmpeg, LGPL) | `scripts/fetch-fpcalc.sh` downloads the official release binary, checks its SHA-256, and puts it in `vendor/` (git-ignored). The build bundles it unmodified inside `Glir.app`. Its source code is at the link. |
+| [FFmpeg](https://ffmpeg.org) 9.1 `ffmpeg`, `ffprobe` (static builds: x86_64 from [evermeet.cx](https://evermeet.cx/ffmpeg/), arm64 from [osxexperts.net](https://www.osxexperts.net)) | Converting, tagging, chapters, CD ripping | These builds enable GPL components, so they are distributed under the **GNU GPL v3** (both builds are configured with `--enable-gpl --enable-version3` and no non-free parts; FFmpeg itself is LGPL 2.1+). Run `ffmpeg -version` for each build's exact configuration. | FFmpeg source: [ffmpeg.org/download.html](https://ffmpeg.org/download.html) (matching release tarball, 9.1). Build recipes and statically linked libraries are listed by the build providers. A written offer: open an issue at github.com/creedofman/glir and the maintainer will provide or point to the corresponding source for any bundled binary. |
+| [LAME](https://lame.sourceforge.io) (inside the FFmpeg builds) | MP3 encoding | LGPL 2.0+ | lame.sourceforge.io |
+| Other libraries statically linked into those FFmpeg builds (for example x264, x265, libvpx, opus, vorbis, as the provider enables them) | Codecs | GPL / LGPL / BSD, each its own terms | See the provider's build page |
+| [Chromaprint](https://github.com/acoustid/chromaprint) 1.6.2 `fpcalc` | Audio fingerprints for Identify by Sound | LGPL 2.1 (the release binary also contains FFmpeg, LGPL) | github.com/acoustid/chromaprint (tag v1.6.2) |
+
+If you build Glir from source without running the fetch scripts, Glir uses Homebrew's `ffmpeg` and `chromaprint` if installed.
 
 ## Online services and data
 | Service | Use | Terms |

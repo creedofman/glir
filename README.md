@@ -48,17 +48,25 @@
 | ![Look Up Online](docs/screenshots/lookup.png) | ![Device sync](docs/screenshots/device.png) |
 | ![Get Info](docs/screenshots/info.png) | ![CD import](docs/screenshots/cd.png) |
 
+## Install
+Download `Glir-<version>.dmg` from the [Releases](https://github.com/creedofman/glir/releases) page, open it, and drag **Glir** onto **Applications**. Releases are universal (Apple silicon and Intel), signed with a Developer ID and notarized by Apple, so they open normally. ffmpeg, ffprobe and fpcalc are bundled; nothing else needs installing. A release marked UNSIGNED is a test build: right-click the app and choose Open the first time. Maintainers: see [docs/RELEASING.md](docs/RELEASING.md).
+
+### Bundled third-party software and licensing
+Release builds include static `ffmpeg` and `ffprobe` (third-party builds from evermeet.cx for Intel and osxexperts.net for Apple silicon) and Chromaprint's `fpcalc`. These FFmpeg builds are compiled with GPL components (including LAME for MP3 encoding), so they are distributed under the GNU GPL v3; Glir only runs them as separate programs and its own code stays MIT. The corresponding source is available from FFmpeg ([ffmpeg.org/download.html](https://ffmpeg.org/download.html)) and the build providers above, and on request via an issue at github.com/creedofman/glir. Full details are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), which is also inside the app and the DMG.
+
 ## Requirements
 - macOS 14 or later (developed on macOS 26, Intel)
-- Xcode 16 or later / Swift 6 toolchain
-- [Homebrew](https://brew.sh) `ffmpeg` (`brew install ffmpeg`), for conversion and CD ripping
+- To build from source: Xcode 16 or later / Swift 6 toolchain
+- ffmpeg for conversion and CD ripping: bundled in releases; when building from source use `scripts/fetch-ffmpeg.sh` or `brew install ffmpeg`
 - Optional: an [AcoustID application key](https://acoustid.org/new-application) for Identify by Sound
 
 ## Build
 ```bash
 git clone https://github.com/creedofman/glir.git && cd glir
+scripts/fetch-ffmpeg.sh        # optional: pinned static ffmpeg/ffprobe (universal) into vendor/
 scripts/fetch-fpcalc.sh        # optional: downloads Chromaprint's fpcalc (LGPL) into vendor/
-scripts/build-app.sh release   # → build/Glir.app
+scripts/build-app.sh release   # → build/Glir.app  (add --universal for arm64 + x86_64)
+scripts/make-dmg.sh            # → dist/Glir-<version>.dmg
 open build/Glir.app
 swift test                     # unit tests
 ```
@@ -127,7 +135,7 @@ A `cover.jpg` (JPEG, at most 600 px, made from the book's embedded art) is writt
 | `Sources/GlirCore` | No UI: models, SQLite (GRDB), ID3 reader/writer, importer/encoder, editor, device sync, MusicBrainz, CD TOC / Disc ID, AcoustID |
 | `Sources/Glir` | AppKit app: windows, controls, player, device/CD pages, lookup, settings |
 | `Tests/GlirCoreTests` | Unit tests, with MusicBrainz response fixtures |
-| `scripts/` | Build, fetch-fpcalc, dev harness, test-data generators |
+| `scripts/` | Build, fetch-ffmpeg/fpcalc, make-dmg, notarize, dev harness, test-data generators |
 | `branding/` | Icon source, icon set, wordmark, social preview (see `branding/README.md`) |
 
 ### Development harness

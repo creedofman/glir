@@ -1,0 +1,132 @@
+name: Release
+# Push a tag like v0.1.0 to build, sign, notarize and publish a DMG.
+# Without the signing secrets (forks, first runs) it still builds an UNSIGNED ad-hoc DMG
+# and uploads it as a workflow artifact (and as a pre-release for tags), clearly labelled.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  release:
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      GLIR_BUNDLE_ID: ${{ vars.BUNDLE_ID || 'local.alex.glir' }}
+      HAVE_SIGNING: ${{ secrets.MACOS_CERT_P12_BASE64 != '' && secrets.MACOS_CERT_PASSWORD != '' && (secrets.SIGN_IDENTITY != '' || vars.SIGN_IDENTITY != '') }}
+      HAVE_NOTARY: ${{ secrets.NOTARY_KEY_P8_BASE64 != '' && vars.NOTARY_KEY_ID != '' && vars.NOTARY_ISSUER_ID != '' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Select Xcode
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+      - name: Cache SwiftPM
+        uses: actions/cache@v4
+        with:
+          path: .build
+          key: spm-${{ runner.os }}-${{ hashFiles('Package.resolved') }}
+          restore-keys: spm-${{ runner.os }}-
+      - name: Test
+        run: swift test
+      - name: Fetch bundled tools
+        run: |
+          scripts/fetch-ffmpeg.sh
+          scripts/fetch-fpcalc.sh
+      - name: Import signing certificate
+        if: env.HAVE_SIGNING == 'true'
+        env:
+          MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+        run: |
+          set +x
+          KEYCHAIN_PASSWORD=$(uuidgen)
+          echo "::add-mask::$KEYCHAIN_PASSWORD"
+          KC="$RUNNER_TEMP/glir-build.keychain-db"
+          CERT="$RUNNER_TEMP/cert.p12"
+          echo "KEYCHAIN_PATH=$KC" >> "$GITHUB_ENV"
+          echo "CERT_PATH=$CERT" >> "$GITHUB_ENV"
+          printf '%s' "$MACOS_CERT_P12_BASE64" | base64 --decode > "$CERT"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KC"
+          security set-keychain-settings -lut 21600 "$KC"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KC"
+          security import "$CERT" -P "$MACOS_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$KC" > /dev/null
+          security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASSWORD" "$KC" > /dev/null
+          security list-keychains -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
+          rm -f "$CERT"
+      - name: Resolve version
+        id: ver
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then V="${GITHUB_REF_NAME#v}"; else V="0.0.0-dev.${GITHUB_RUN_NUMBER}"; fi
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+      - name: Build app (universal)
+        env:
+          GLIR_VERSION: ${{ steps.ver.outputs.version }}
+          GLIR_BUILD: ${{ github.run_number }}
+          SIGN_IDENTITY: ${{ secrets.SIGN_IDENTITY || vars.SIGN_IDENTITY }}
+        run: |
+          if [ "$HAVE_SIGNING" = true ]; then export GLIR_SIGN_IDENTITY="$SIGN_IDENTITY"; fi
+          scripts/build-app.sh release --universal
+          lipo -info build/Glir.app/Contents/MacOS/Glir
+      - name: Make DMG
+        env:
+          GLIR_VERSION: ${{ steps.ver.outputs.version }}
+          SIGN_IDENTITY: ${{ secrets.SIGN_IDENTITY || vars.SIGN_IDENTITY }}
+        run: |
+          if [ "$HAVE_SIGNING" = true ]; then export GLIR_SIGN_IDENTITY="$SIGN_IDENTITY"; fi
+          scripts/make-dmg.sh
+      - name: Notarize and staple
+        if: env.HAVE_SIGNING == 'true' && env.HAVE_NOTARY == 'true'
+        env:
+          NOTARY_KEY_P8_BASE64: ${{ secrets.NOTARY_KEY_P8_BASE64 }}
+          GLIR_NOTARY_KEY_ID: ${{ vars.NOTARY_KEY_ID }}
+          GLIR_NOTARY_ISSUER: ${{ vars.NOTARY_ISSUER_ID }}
+          GLIR_VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          set +x
+          export GLIR_NOTARY_KEY_PATH="$RUNNER_TEMP/notary.p8"
+          echo "NOTARY_KEY_FILE=$GLIR_NOTARY_KEY_PATH" >> "$GITHUB_ENV"
+          printf '%s' "$NOTARY_KEY_P8_BASE64" | base64 --decode > "$GLIR_NOTARY_KEY_PATH"
+          chmod 600 "$GLIR_NOTARY_KEY_PATH"
+          scripts/notarize.sh "dist/Glir-$GLIR_VERSION.dmg"
+          ( cd dist && shasum -a 256 "Glir-$GLIR_VERSION.dmg" > "Glir-$GLIR_VERSION.dmg.sha256" )
+      - name: Label build
+        id: label
+        env:
+          GLIR_VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          if [ "$HAVE_SIGNING" = true ] && [ "$HAVE_NOTARY" = true ]; then
+            echo "status=signed and notarized" >> "$GITHUB_OUTPUT"; echo "prerelease=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "status=UNSIGNED (ad-hoc) - not notarized; macOS Gatekeeper will block it" >> "$GITHUB_OUTPUT"; echo "prerelease=true" >> "$GITHUB_OUTPUT"
+            echo "::warning::Signing/notarization secrets are missing; built an UNSIGNED DMG."
+          fi
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Glir-${{ steps.ver.outputs.version }}-${{ steps.label.outputs.prerelease == 'true' && 'UNSIGNED' || 'notarized' }}
+          path: |
+            dist/*.dmg
+            dist/*.sha256
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STATUS: ${{ steps.label.outputs.status }}
+          PRERELEASE: ${{ steps.label.outputs.prerelease }}
+          GLIR_VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          FLAGS=(--title "Glir $GLIR_VERSION" --notes "Build status: $STATUS. Includes third-party software; see THIRD_PARTY_NOTICES.md inside the DMG.")
+          [ "$PRERELEASE" = true ] && FLAGS+=(--prerelease)
+          gh release create "$GITHUB_REF_NAME" "${FLAGS[@]}" dist/*.dmg dist/*.sha256
+      - name: Clean up keychain and keys
+        if: always()
+        run: |
+          [ -n "${KEYCHAIN_PATH:-}" ] && security delete-keychain "$KEYCHAIN_PATH" 2>/dev/null || true
+          rm -f "${CERT_PATH:-}" "${NOTARY_KEY_FILE:-}" 2>/dev/null || true
