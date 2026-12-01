@@ -14,18 +14,24 @@ STAGE=$(mktemp -d); trap 'rm -rf "$STAGE"' EXIT
 ditto "$APP" "$STAGE/Glir.app"
 ln -s /Applications "$STAGE/Applications"
 cp THIRD_PARTY_NOTICES.md LICENSE "$STAGE/"
-cp -R licenses "$STAGE/licenses"
 # optional volume icon: branding/Glir.iconset -> .VolumeIcon.icns
 if iconutil -c icns branding/Glir.iconset -o "$STAGE/.VolumeIcon.icns" 2>/dev/null; then
   SetFile -a C "$STAGE" 2>/dev/null || true
 fi
-hdiutil create -quiet -volname "Glir" -srcfolder "$STAGE" -fs HFS+ -format UDZO -imagekey zlib-level=9 -ov "$OUT"
+# hdiutil is flaky on CI runners ("Resource busy"); retry, and don't hide errors with -quiet.
+ok=""
+for attempt in 1 2 3 4; do
+  if hdiutil create -volname "Glir" -srcfolder "$STAGE" -fs HFS+ -format UDZO -imagekey zlib-level=9 -ov "$OUT"; then ok=1; break; fi
+  echo "hdiutil create failed (attempt $attempt); retrying..." >&2
+  rm -f "$OUT"; sleep $((attempt * 5))
+done
+[ -n "$ok" ] || { echo "hdiutil create failed after retries" >&2; exit 1; }
 if [ -n "${GLIR_SIGN_IDENTITY:-}" ]; then
   codesign --force --timestamp --sign "$GLIR_SIGN_IDENTITY" "$OUT"
   echo "DMG signed"
 else
   echo "DMG not signed (GLIR_SIGN_IDENTITY unset)"
 fi
-hdiutil verify -quiet "$OUT"
+hdiutil verify "$OUT" > /dev/null
 ( cd "$(dirname "$OUT")" && shasum -a 256 "$(basename "$OUT")" > "$(basename "$OUT").sha256" )
 echo "DMG OK: $(cd "$(dirname "$OUT")" && pwd)/$(basename "$OUT")"
