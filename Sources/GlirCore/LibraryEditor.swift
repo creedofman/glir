@@ -241,14 +241,16 @@ public enum MP4Tagger {
         var args = ["-nostdin", "-y", "-loglevel", "error", "-i", url.path]
         switch artwork {
         case .keep:
-            args += ["-map", "0", "-c", "copy"]
+            // Audio + embedded cover only. Chapter text tracks (mov_text) are re-created from the
+            // chapter list via -map_chapters; copying them as streams makes the ipod muxer fail.
+            args += ["-map", "0:a", "-map", "0:v?", "-c", "copy"]
         case .remove:
-            args += ["-map", "0:a", "-map", "0:s?", "-c", "copy"]
+            args += ["-map", "0:a", "-c", "copy"]
         case .set(let data):
             let cover = tmpDir.appendingPathComponent("cover.jpg")
             try data.write(to: cover)
             args = ["-nostdin", "-y", "-loglevel", "error", "-i", url.path, "-i", cover.path,
-                    "-map", "0:a", "-map", "0:s?", "-map", "1", "-c", "copy", "-disposition:v:0", "attached_pic"]
+                    "-map", "0:a", "-map", "1", "-c", "copy", "-disposition:v:0", "attached_pic"]
         }
         func pair(_ a: Int?, _ b: Int?) -> String {
             guard let a else { return "" }
