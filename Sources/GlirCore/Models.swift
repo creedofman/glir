@@ -32,7 +32,7 @@ public struct Track: Codable, Hashable, FetchableRecord, MutablePersistableRecor
     public var dateAdded: Date = Date()
     public var dateModified: Date = Date()
     public var enabled: Bool = true      // the classic iTunes checkbox
-    public var mediaKind: String = "music"   // "music" or "audiobook"
+    public var mediaKind: String = "music"   // "music", "audiobook" or "podcast"
     /// Audiobooks: where playback stopped (seconds), for resume.
     public var bookmark: Double = 0
     /// Sound Check: integrated loudness (LUFS) and true peak (dBFS); nil until analysed.
@@ -60,8 +60,11 @@ public struct Track: Codable, Hashable, FetchableRecord, MutablePersistableRecor
     public mutating func didInsert(_ inserted: InsertionSuccess) { id = inserted.rowID }
 
     public var isAudiobook: Bool { mediaKind == MediaKind.audiobook }
-    /// Whether playback position is remembered (audiobooks always; music when asked).
-    public var remembersPosition: Bool { isAudiobook || rememberPosition }
+    public var isPodcast: Bool { mediaKind == MediaKind.podcast }
+    /// Spoken word (audiobooks and podcasts): resumes where it stopped and plays at the spoken-word speed.
+    public var isSpoken: Bool { isAudiobook || isPodcast }
+    /// Whether playback position is remembered (spoken word always; music when asked).
+    public var remembersPosition: Bool { isSpoken || rememberPosition }
     public var fileExtension: String { (relativePath as NSString).pathExtension.lowercased() }
 
     /// Artist shown/sorted for album grouping: album artist, else artist.
@@ -109,6 +112,7 @@ public struct Track: Codable, Hashable, FetchableRecord, MutablePersistableRecor
 public enum MediaKind {
     public static let music = "music"
     public static let audiobook = "audiobook"
+    public static let podcast = "podcast"
 }
 
 /// Album grouping key (album artist + album), shared by the album views and audiobook sync.

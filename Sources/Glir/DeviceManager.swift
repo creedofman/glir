@@ -22,7 +22,12 @@ struct DeviceInfo {
     /// Set-up devices use their Glir name; others use the mount name ("NO NAME 1"), which
     /// tells two same-named cards apart.
     var displayName: String { identity?.name ?? volume.lastPathComponent }
-    var profile: DeviceProfile { DeviceProfile.named(identity?.profileId ?? "") }
+    /// The player's profile, with this device's own podcast-folder choice applied.
+    var profile: DeviceProfile {
+        var p = DeviceProfile.named(identity?.profileId ?? "")
+        if let f = settings.podcastFolder, !f.trimmingCharacters(in: .whitespaces).isEmpty { p.podcastFolder = DeviceProfile.cleanFolder(f, default: p.podcastFolder) }
+        return p
+    }
 }
 
 /// Watches for mounted players and runs syncs.
@@ -142,7 +147,8 @@ final class DeviceManager: NSObject {
 
     func selection(for d: DeviceInfo) -> ([Track], [PlaylistContent]) {
         let lists = store.playlists.map { p in (p, store.trackIds(inPlaylist: p.id!)) }
-        return SyncPlanner.selection(library: store.tracks, playlists: lists, settings: d.settings)
+        return SyncPlanner.selection(library: store.tracks, playlists: lists, settings: d.settings,
+                                     podcasts: (try? store.db.podcastSyncInfo()) ?? [:])
     }
 
     func plan(for d: DeviceInfo) -> SyncPlan {

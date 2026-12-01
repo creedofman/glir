@@ -12,6 +12,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSSplitV
     let sourceList: SourceListController
     let trackList: TrackListController
     let deviceView: DeviceViewController
+    let podcastsView: PodcastsViewController
     let albumList = AlbumListController()
     let albumGrid = AlbumGridController()
     let browseViews = BrowseKind.allCases.map { BrowseController(kind: $0) }
@@ -56,6 +57,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSSplitV
         sourceList = SourceListController(store: store, devices: devices, cds: cds)
         trackList = TrackListController(store: store, player: player)
         deviceView = DeviceViewController(devices: devices, store: store)
+        podcastsView = PodcastsViewController(store: store, player: player)
         duplicatesView = DuplicatesViewController(store: store)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1180, height: 720),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
@@ -272,6 +274,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSSplitV
             deviceView.volume = url
             searchField.isEnabled = false
             statusLabel.stringValue = ""
+        case .podcasts:
+            showingTracks = false
+            viewSwitch.isEnabled = false
+            searchField.isEnabled = false
+            show(podcastsView.view)
+            podcastsView.reload()
+            statusLabel.stringValue = podcastsView.statusText
         case .cd(let url):
             showingTracks = false
             viewSwitch.isEnabled = false

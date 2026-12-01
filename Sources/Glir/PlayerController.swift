@@ -445,7 +445,7 @@ final class PlayerController: NSObject {
     }
 
     private func applyRate() {
-        let r: Float = currentTrack?.isAudiobook == true ? Prefs.audiobookSpeed : 1
+        let r: Float = currentTrack?.isSpoken == true ? Prefs.audiobookSpeed : 1
         timePitch.rate = r
         timePitch.bypass = r == 1
     }
@@ -598,7 +598,7 @@ final class PlayerController: NSObject {
         lastBookmarkSave = Date()
     }
 
-    /// Changes the audiobook speed (applies straight away if a book is playing).
+    /// Changes the spoken-word (audiobook and podcast) speed (applies straight away if a book is playing).
     func setAudiobookSpeed(_ rate: Float) {
         Prefs.audiobookSpeed = rate
         applyRate()
@@ -607,6 +607,7 @@ final class PlayerController: NSObject {
 
     private func tick() {
         if isPlaying, Date().timeIntervalSince(lastBookmarkSave) > 5 { lastBookmarkSave = Date(); saveBookmark() }
+        if isPlaying, let t = currentTrack, t.isPodcast, let id = t.id { store.podcasts.trackProgress(id, position: currentTime, duration: duration) }
         NotificationCenter.default.post(name: .playerTick, object: self)
         updateNowPlayingInfo()
     }

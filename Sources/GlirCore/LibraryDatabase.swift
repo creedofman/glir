@@ -175,6 +175,7 @@ public final class LibraryDatabase: @unchecked Sendable {
                 t.column("rating", .integer).notNull()
             }
         }
+        registerPodcastMigration(&m)
         return m
     }
 
@@ -256,6 +257,7 @@ public final class LibraryDatabase: @unchecked Sendable {
     public func setBookmark(id: Int64, seconds: Double) throws {
         try dbQueue.write { db in
             try db.execute(sql: "UPDATE track SET bookmark = ? WHERE id = ?", arguments: [seconds, id])
+            try db.execute(sql: "UPDATE podcastEpisode SET position = ? WHERE trackId = ?", arguments: [seconds, id])
         }
     }
 

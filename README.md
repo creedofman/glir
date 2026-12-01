@@ -15,7 +15,8 @@
 - **macOS integration:** a Dock menu (now playing, Play/Pause, Next, Previous, rating, Show Up Next); optional song-change notifications with the cover and an optional menu-bar item (both off by default, in Settings ▸ Desktop); AppleScript support (see below).
 - **Library:** brushed-metal window with a green "now playing" display and a sortable, striped track list. Includes search, ratings, play counts, checkboxes, and playlists you can reorder by dragging.
 - **Views (⌥⌘3 / ⌥⌘4 / ⌥⌘5):** a song list, an iTunes-style *Album List* (each album is a section with its cover beside its songs), or a *Grid* of covers. All three follow search and the selected playlist; covers are cached as thumbnails in `~/Music/Glir/Artwork Cache`.
-- **Audiobooks:** a separate *Audiobooks* library. Add them with File ▸ Add Audiobooks…, by dropping files on *Audiobooks*, or with *Mark as Audiobook*. M4B/M4A files are kept as they are (chapters intact); `.m4b` files and anything tagged *Audiobook* / *Spoken Word* are detected automatically. Playback remembers your place, and Controls ▸ Audiobook Speed sets 0.75×–2×.
+- **Audiobooks:** a separate *Audiobooks* library. Add them with File ▸ Add Audiobooks…, by dropping files on *Audiobooks*, or with *Mark as Audiobook*. M4B/M4A files are kept as they are (chapters intact); `.m4b` files and anything tagged *Audiobook* / *Spoken Word* are detected automatically. Playback remembers your place, and Controls ▸ Spoken Word Speed sets 0.75×–2× (audiobooks and podcasts).
+- **Podcasts:** a *Podcasts* page under LIBRARY. Subscribe… takes a feed address (`https://`, `feed://`, `itpc://`) or searches Apple's free podcast directory (lookup only). Per show: refresh every hour/day/week/manually (a background timer checks while Glir runs; conditional GET with ETag/Last-Modified, permanent redirects followed), download the newest N / all unplayed / manually, delete after played / a week after, episode order. Episodes download to `Media/Podcasts/<Show>/` and play as tracks that resume where you stopped and count as played at 95%; Play Next / Up Next work. Unplayed filter, OPML import/export. Device sync: all unplayed / selected shows / none, into a configurable folder (default `Podcasts`, may be nested such as `Audiobooks/Podcasts`); only unplayed downloaded episodes go on, played ones are removed at the next sync.
 - **Import:** drag in files or folders. Anything that isn't an MP3 (FLAC, AAC/M4A, WAV, AIFF, OGG, …) is converted with LAME (V0 by default). Files are copied into `~/Music/Glir/Media/Artist/Album/NN Title.mp3`.
 - **Get Info (⌘I):** edit one song or many at once (fields that differ show as "Mixed"). Tags are written into the file as ID3v2.3, the file is renamed to match, and other tag data (lyrics, ReplayGain, sort orders, …) is preserved.
 - **Look Up Online (⌘L):** finds the album on MusicBrainz and shows the changes before applying them. Matching uses track numbers, song lengths and fuzzy titles, so rips named "Track 01" still match.
@@ -58,6 +59,7 @@ The build is ad-hoc signed for running on your own Mac.
 |---|---|
 | Music files | `~/Music/Glir/Media/` |
 | Audiobooks | `~/Music/Glir/Media/Audiobooks/Author/Book/` |
+| Podcast episodes | `~/Music/Glir/Media/Podcasts/Show/` |
 | Library database | `~/Music/Glir/Glir Library.sqlite` |
 | Per-device sync settings | `~/Music/Glir/Devices/<device-id>.json` |
 | On each device | `/.glir/device.json` (identity), `/.glir/manifest.json` (every file Glir put there), `/.metadata_never_index` |
@@ -82,7 +84,7 @@ To support another player, add a `DeviceProfile` in `Sources/GlirCore/DeviceSync
 
 ### Development harness
 `GLIR_LIBRARY_ROOT=/tmp/x` runs against a throwaway library. In that mode real devices are ignored, except one named with `GLIR_DEMO_DEVICE`.
-Other hooks: `GLIR_IMPORT`, `GLIR_PLAY`, `GLIR_SNAPSHOT`, `GLIR_DEMO_DIR`, `GLIR_DEMO_CD` (use with `scripts/make-fake-cd.sh`), `GLIR_DEMO_LOOKUP`, `GLIR_DEMO_INFO`, `GLIR_DEMO_ALBUMS` (album views + audiobooks; use with `scripts/make-demo-audiobooks.sh`), `GLIR_DEMO_MINI` (MiniPlayer / Now Playing / visualizer snapshots), `GLIR_DEMO_SCRIPT=<file.applescript>` (runs a script against the instance itself, no Automation prompt). To test a throwaway copy without touching `build/Glir.app`: `GLIR_APP_OUT=/tmp/x/Glir.app GLIR_BUNDLE_ID=local.alex.glir.test scripts/build-app.sh release`.
+Other hooks: `GLIR_IMPORT`, `GLIR_PLAY`, `GLIR_SNAPSHOT`, `GLIR_DEMO_DIR`, `GLIR_DEMO_CD` (use with `scripts/make-fake-cd.sh`), `GLIR_DEMO_LOOKUP`, `GLIR_DEMO_INFO`, `GLIR_DEMO_ALBUMS` (album views + audiobooks; use with `scripts/make-demo-audiobooks.sh`), `GLIR_DEMO_PODCASTS=<feed url>` (podcast tour; use with `scripts/make-demo-podcast.sh`), `GLIR_DEMO_MINI` (MiniPlayer / Now Playing / visualizer snapshots), `GLIR_DEMO_SCRIPT=<file.applescript>` (runs a script against the instance itself, no Automation prompt). To test a throwaway copy without touching `build/Glir.app`: `GLIR_APP_OUT=/tmp/x/Glir.app GLIR_BUNDLE_ID=local.alex.glir.test scripts/build-app.sh release`.
 
 ## AppleScript
 Glir ships a scripting dictionary (`Resources/Glir.sdef`, bundled by `scripts/build-app.sh`):

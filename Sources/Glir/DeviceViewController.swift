@@ -135,6 +135,11 @@ final class DeviceViewController: NSViewController {
     private let booksNone = NSButton(radioButtonWithTitle: "No audiobooks", target: nil, action: nil)
     private let booksList = CheckList(title: "Books")
     private let bookLayout = NSPopUpButton()
+    private let podsAll = NSButton(radioButtonWithTitle: "All unplayed episodes", target: nil, action: nil)
+    private let podsSelected = NSButton(radioButtonWithTitle: "Selected shows", target: nil, action: nil)
+    private let podsNone = NSButton(radioButtonWithTitle: "No podcasts", target: nil, action: nil)
+    private let podsList = CheckList(title: "Shows")
+    private let podsFolder = NSTextField(string: "")
     private let manualLabel = NSTextField(labelWithString: "")
     private let manualClear = NSButton(title: "Clear", target: nil, action: nil)
     private let planLabel = NSTextField(labelWithString: "")
@@ -201,7 +206,7 @@ final class DeviceViewController: NSViewController {
         setupText.widthAnchor.constraint(lessThanOrEqualToConstant: 640).isActive = true
 
         // --- settings panel
-        for b in [autoSync, onlyChecked, scopeEverything, scopeSelected, scopeNothing, booksAll, booksSelected, booksNone] {
+        for b in [autoSync, onlyChecked, scopeEverything, scopeSelected, scopeNothing, booksAll, booksSelected, booksNone, podsAll, podsSelected, podsNone] {
             b.target = self
             b.action = #selector(settingChanged(_:))
             b.font = .systemFont(ofSize: 12)
@@ -244,6 +249,34 @@ final class DeviceViewController: NSViewController {
         booksRow.alignment = .top
         booksRow.spacing = 16
         booksList.heightAnchor.constraint(equalToConstant: 150).isActive = true
+        podsList.onToggle = { [weak self] k, on in self?.toggle(\.podcastShows, k, on) }
+        let podHeading = NSTextField(labelWithString: "Sync podcasts:")
+        podHeading.font = .boldSystemFont(ofSize: 12)
+        podsFolder.controlSize = .small
+        podsFolder.font = .systemFont(ofSize: 11)
+        podsFolder.placeholderString = DeviceProfile.innioasisY2.podcastFolder
+        podsFolder.target = self
+        podsFolder.action = #selector(podcastFolderEdited)
+        podsFolder.widthAnchor.constraint(equalToConstant: 150).isActive = true
+        let podFolderLabel = NSTextField(labelWithString: "Folder on the device:")
+        podFolderLabel.font = .systemFont(ofSize: 11)
+        let podNote = NSTextField(wrappingLabelWithString: "Only downloaded episodes you haven't played are copied. Played episodes are removed on the next sync. The folder can be nested, like Audiobooks/Podcasts.")
+        podNote.font = .systemFont(ofSize: 10)
+        podNote.textColor = .secondaryLabelColor
+        podNote.preferredMaxLayoutWidth = 260
+        podNote.setContentCompressionResistancePriority(.required, for: .vertical)
+        podNote.widthAnchor.constraint(equalToConstant: 260).isActive = true
+        let podRadios = NSStackView(views: [podHeading, podsAll, podsSelected, podsNone,
+                                            NSStackView(views: [podFolderLabel, podsFolder]), podNote])
+        podRadios.orientation = .vertical
+        podRadios.alignment = .leading
+        podRadios.spacing = 6
+        podRadios.setCustomSpacing(10, after: podsNone)
+        let podsRow = NSStackView(views: [podRadios, podsList])
+        podsRow.orientation = .horizontal
+        podsRow.alignment = .top
+        podsRow.spacing = 16
+        podsList.heightAnchor.constraint(equalToConstant: 130).isActive = true
         manualLabel.font = .systemFont(ofSize: 11)
         manualClear.bezelStyle = .rounded
         manualClear.controlSize = .small
@@ -262,12 +295,15 @@ final class DeviceViewController: NSViewController {
         settingsBox.setCustomSpacing(16, after: onlyChecked)
         settingsBox.addArrangedSubview(lists)
         settingsBox.addArrangedSubview(booksRow)
+        settingsBox.addArrangedSubview(podsRow)
         settingsBox.setCustomSpacing(16, after: lists)
         settingsBox.setCustomSpacing(12, after: booksRow)
+        settingsBox.setCustomSpacing(12, after: podsRow)
         settingsBox.addArrangedSubview(manualRow)
         settingsBox.addArrangedSubview(planLabel)
         lists.widthAnchor.constraint(equalTo: settingsBox.widthAnchor).isActive = true
         booksRow.widthAnchor.constraint(equalTo: settingsBox.widthAnchor).isActive = true
+        podsRow.widthAnchor.constraint(equalTo: settingsBox.widthAnchor).isActive = true
 
         capacity.translatesAutoresizingMaskIntoConstraints = false
         legend.font = .systemFont(ofSize: 11)
@@ -322,6 +358,7 @@ final class DeviceViewController: NSViewController {
         nc.addObserver(self, selector: #selector(refreshFromNotification), name: .syncFinished, object: nil)
         nc.addObserver(self, selector: #selector(refreshFromNotification), name: .libraryChanged, object: nil)
         nc.addObserver(self, selector: #selector(refreshFromNotification), name: .playlistsChanged, object: nil)
+        nc.addObserver(self, selector: #selector(refreshFromNotification), name: .podcastsChanged, object: nil)
         nc.addObserver(self, selector: #selector(syncProgress), name: .syncProgress, object: nil)
     }
 
@@ -394,6 +431,13 @@ final class DeviceViewController: NSViewController {
             booksList.checked = s.books
             booksList.isEnabled = s.audiobookScope == .selected
             bookLayout.selectItem(at: s.nestedBooks ? 0 : 1)
+            podsAll.state = s.podcastScope == .everything ? .on : .off
+            podsSelected.state = s.podcastScope == .selected ? .on : .off
+            podsNone.state = s.podcastScope == .nothing ? .on : .off
+            podsList.items = store.podcasts.shows.map { ($0.feedURL, $0.displayTitle) }
+            podsList.checked = s.podcastShows
+            podsList.isEnabled = s.podcastScope == .selected
+            if podsFolder.currentEditor() == nil { podsFolder.stringValue = s.podcastFolder ?? "" }
             manualLabel.stringValue = s.manualTrackIds.isEmpty
                 ? "Tip: drag songs onto the device in the sidebar to add them to it."
                 : "\(s.manualTrackIds.count) song\(s.manualTrackIds.count == 1 ? "" : "s") added by dragging (always synced)."
@@ -422,16 +466,19 @@ final class DeviceViewController: NSViewController {
         let f = ByteCountFormatter()
         if plan.isEmpty {
             let books = Set(plan.desired.filter(\.isAudiobook).map(DeviceSettings.albumKey)).count
-            let songs = plan.desired.filter { !$0.isAudiobook }.count
-            planLabel.stringValue = "Up to date: \(songs) songs, \(books) book\(books == 1 ? "" : "s"), \(plan.playlists.filter { !$0.trackIds.isEmpty }.count) playlists."
+            let songs = plan.desired.filter { !$0.isSpoken }.count
+            let pods = plan.desired.filter(\.isPodcast).count
+            planLabel.stringValue = "Up to date: \(songs) songs, \(books) book\(books == 1 ? "" : "s"), \(pods) podcast episode\(pods == 1 ? "" : "s"), \(plan.playlists.filter { !$0.trackIds.isEmpty }.count) playlists."
         } else {
             var parts: [String] = []
             if !plan.copies.isEmpty {
                 let bookFiles = plan.copies.filter(\.track.isAudiobook).count
-                let songs = plan.copies.count - bookFiles
+                let podFiles = plan.copies.filter(\.track.isPodcast).count
+                let songs = plan.copies.count - bookFiles - podFiles
                 var what: [String] = []
                 if songs > 0 { what.append("\(songs) song\(songs == 1 ? "" : "s")") }
                 if bookFiles > 0 { what.append("\(bookFiles) audiobook file\(bookFiles == 1 ? "" : "s")") }
+                if podFiles > 0 { what.append("\(podFiles) podcast episode\(podFiles == 1 ? "" : "s")") }
                 parts.append("copy " + what.joined(separator: " and ") + " (\(f.string(fromByteCount: plan.bytesToCopy)))")
             }
             if !plan.deletions.isEmpty { parts.append("remove \(plan.deletions.count)") }
@@ -481,9 +528,26 @@ final class DeviceViewController: NSViewController {
             case booksAll: s.audiobookScope = .everything
             case booksSelected: s.audiobookScope = .selected
             case booksNone: s.audiobookScope = .nothing
+            case podsAll: s.podcastScope = .everything
+            case podsSelected: s.podcastScope = .selected
+            case podsNone: s.podcastScope = .nothing
             default: break
             }
         }
+        refresh()
+    }
+
+    func scrollToBottomForDemo() {
+        guard let sv = settingsScroll, let doc = sv.documentView else { return }
+        doc.scroll(NSPoint(x: 0, y: max(0, doc.bounds.height - sv.contentView.bounds.height)))
+    }
+
+    @objc private func podcastFolderEdited() {
+        guard let url = volume else { return }
+        let raw = podsFolder.stringValue.trimmingCharacters(in: .whitespaces)
+        let clean = raw.isEmpty ? nil : DeviceProfile.cleanFolder(raw)
+        devices.updateSettings(url) { $0.podcastFolder = (clean == DeviceProfile.innioasisY2.podcastFolder) ? nil : clean }
+        view.window?.makeFirstResponder(nil)
         refresh()
     }
 

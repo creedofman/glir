@@ -85,7 +85,7 @@ final class TrackListController: NSViewController, NSTableViewDataSource, NSTabl
         case .library: return "library"
         case .audiobooks: return "audiobooks"
         case .playlist(let id): return ViewOptionsStore.sourceKey(playlist: id)
-        case .device, .cd: return "other"
+        case .device, .cd, .podcasts: return "other"
         }
     }
     static let fixedColumns: Set<String> = ["playing", "enabled"]
@@ -247,7 +247,7 @@ final class TrackListController: NSViewController, NSTableViewDataSource, NSTabl
         case .library: list = store.tracks.filter { $0.mediaKind == MediaKind.music }
         case .audiobooks: list = store.tracks.filter(\.isAudiobook)
         case .playlist(let id): list = store.tracks(inPlaylist: id)
-        case .device, .cd: list = []
+        case .device, .cd, .podcasts: list = []
         }
         unfilteredCount = list.count
         let terms = searchText.split(separator: " ").map(String.init)
@@ -492,7 +492,7 @@ final class TrackListController: NSViewController, NSTableViewDataSource, NSTabl
             case .alertSecondButtonReturn: store.remove(ids: ids, moveFilesToTrash: false)
             default: break
             }
-        case .device, .cd: break
+        case .device, .cd, .podcasts: break
         }
     }
 

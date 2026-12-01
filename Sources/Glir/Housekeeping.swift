@@ -105,7 +105,7 @@ final class Housekeeping: NSObject {
         switch currentSource() {
         case .playlist(let id): return (store.playlist(id)?.name ?? "Playlist", store.tracks(inPlaylist: id))
         case .audiobooks: return ("Audiobooks", store.tracks.filter(\.isAudiobook))
-        default: return ("Music", store.tracks.filter { !$0.isAudiobook })
+        default: return ("Music", store.tracks.filter { $0.mediaKind == MediaKind.music })
         }
     }
 

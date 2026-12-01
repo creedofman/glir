@@ -57,6 +57,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             return
         }
         player = PlayerController(store: store)
+        store.podcasts.playingTrackId = { [weak player] in player?.currentTrackId }
+        store.podcasts.startBackgroundRefresh()
         devices = DeviceManager(store: store)
         cds = CDManager(store: store)
         mainWindow = MainWindowController(store: store, player: player, devices: devices, cds: cds)
@@ -196,6 +198,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         if env("GLIR_DEMO_ALBUMS") != nil { albumsTour(base); return }
         if env("GLIR_DEMO_MINI") != nil { miniTour(base); return }
         if env("GLIR_DEMO_M5") != nil { m5Tour(base); return }
+        if env("GLIR_DEMO_PODCASTS") != nil { podcastTour(base); return }
         if env("GLIR_DEMO_SMART") != nil { smartTour(base); return }
         if env("GLIR_DEMO_PLAYBACK") != nil { playbackTour(base); return }
         if env("GLIR_DEMO_SOUND") != nil { soundTour(base); return }
@@ -1059,8 +1062,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         let output = NSMenuItem(title: "Output Device", action: nil, keyEquivalent: "")
         output.submenu = NSMenu(title: "Output Device")
         output.submenu!.delegate = outputMenu
-        let speed = NSMenuItem(title: "Audiobook Speed", action: nil, keyEquivalent: "")
-        speed.submenu = NSMenu(title: "Audiobook Speed")
+        let speed = NSMenuItem(title: "Spoken Word Speed", action: nil, keyEquivalent: "")
+        speed.submenu = NSMenu(title: "Spoken Word Speed")
         for r in MainWindowController.speeds {
             speed.submenu!.addItem(item(MainWindowController.speedLabel(r), #selector(MainWindowController.setSpeed(_:)), target: w)
                 .tagged(Int((r * 100).rounded())))

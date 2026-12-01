@@ -39,6 +39,8 @@ final class LibraryStore {
     private(set) var missingIds: Set<Int64> = []
     private var missingBusy = false, missingDirty = false
     private(set) var isImporting = false
+    /// Podcast subscriptions, refreshing and downloads.
+    lazy var podcasts = PodcastManager(store: self)
     private var pendingImports: [([URL], Int64?, ImportKind)] = []
 
     init() throws {
@@ -168,6 +170,7 @@ final class LibraryStore {
 
     func markPlayed(_ id: Int64) {
         try? db.markPlayed(id: id)
+        if tracksById[id]?.isPodcast == true { podcasts.trackPlayed(id) }
         if var t = tracksById[id] {
             t.playCount += 1; t.lastPlayed = Date()
             tracksById[id] = t

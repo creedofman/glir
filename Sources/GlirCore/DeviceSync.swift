@@ -20,6 +20,9 @@ public struct DeviceProfile: Codable, Equatable {
     /// File extensions the player plays as music. Anything else in the library is left off the device
     /// (Glir never transcodes while syncing). Add "m4a", "flac"… only for players that handle them.
     public var musicFormats: [String] = ["mp3"]
+    /// Where podcast episodes go (relative to the volume root; may be nested, e.g. "Audiobooks/Podcasts").
+    /// Not assumed to be anything special on the player — configurable per device on the device page.
+    public var podcastFolder: String = "Podcasts"
 
     public func supportsMusic(_ t: Track) -> Bool {
         musicFormats.contains(t.fileExtension.isEmpty ? "mp3" : t.fileExtension)
@@ -30,9 +33,21 @@ public struct DeviceProfile: Codable, Equatable {
         musicFolder: "Music", playlistFolder: "Music", artworkMaxPixels: 500, audiobookFolder: "Audiobooks",
         musicFormats: ["mp3"])
 
+    /// A folder setting made safe for FAT: each component sanitized, empty = the default.
+    public static func cleanFolder(_ s: String?, default def: String = "Podcasts") -> String {
+        let parts = (s ?? "").split(separator: "/").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty && $0 != "." && $0 != ".." }
+        return parts.isEmpty ? def : parts.map { FileNaming.sanitize($0, maxLength: 60) }.joined(separator: "/")
+    }
+
     /// Device path for a track. Music: `Music/Artist/Album/NN Title.mp3`.
     /// Audiobooks: `Audiobooks/Author/Book/NN Chapter.ext` (or `Author - Book/` when not nested).
     public func devicePath(for t: Track, nestedBooks: Bool = true) -> String {
+        if t.isPodcast {
+            // Podcasts/<Show>/<date> <Episode>.ext — the date-prefixed library file name keeps episodes in order
+            let name = (t.relativePath as NSString).lastPathComponent
+            let show = FileNaming.sanitize(t.album.isEmpty ? "Unknown Show" : t.album)
+            return Self.cleanFolder(podcastFolder) + "/" + show + "/" + (name.isEmpty ? FileNaming.fileName(for: t) : name)
+        }
         if t.isAudiobook {
             let ext = t.fileExtension.isEmpty ? "mp3" : t.fileExtension
             return audiobookFolder + "/" + FileNaming.bookPath(for: t, ext: ext, nested: nestedBooks)
@@ -41,7 +56,11 @@ public struct DeviceProfile: Codable, Equatable {
     }
 
     /// Top-level folders Glir manages on the device.
-    public var managedFolders: [String] { [musicFolder, audiobookFolder] }
+    public var managedFolders: [String] {
+        var out = [musicFolder, audiobookFolder]
+        if let top = Self.cleanFolder(podcastFolder).split(separator: "/").first.map(String.init), !out.contains(top) { out.append(top) }
+        return out
+    }
 
     public static let all: [DeviceProfile] = [.innioasisY2]
     public static func named(_ id: String) -> DeviceProfile { all.first { $0.id == id } ?? .innioasisY2 }
@@ -157,13 +176,19 @@ public struct DeviceSettings: Codable, Equatable {
     public var books: Set<String> = []
     /// `Audiobooks/Author/Book/` (true) or `Audiobooks/Author - Book/` (false).
     public var nestedBooks = true
+    /// Podcasts: all unplayed episodes (`everything`), those of selected shows, or none (the default).
+    public var podcastScope: SyncScope = .nothing
+    /// Selected shows (feed URLs).
+    public var podcastShows: Set<String> = []
+    /// Overrides the profile's podcast folder when set.
+    public var podcastFolder: String?
     public init() {}
 
     public static func albumKey(_ t: Track) -> String { GlirCore.albumKey(t) }
 
     enum CodingKeys: String, CodingKey {
         case autoSync, scope, onlyChecked, playlistIds, artists, albums, genres, manualTrackIds, lastSync
-        case audiobookScope, books, nestedBooks
+        case audiobookScope, books, nestedBooks, podcastScope, podcastShows, podcastFolder
     }
 
     /// Tolerant decoding so settings saved by older versions keep working.
@@ -181,6 +206,9 @@ public struct DeviceSettings: Codable, Equatable {
         audiobookScope = try c.decodeIfPresent(SyncScope.self, forKey: .audiobookScope) ?? .everything
         books = try c.decodeIfPresent(Set<String>.self, forKey: .books) ?? []
         nestedBooks = try c.decodeIfPresent(Bool.self, forKey: .nestedBooks) ?? true
+        podcastScope = try c.decodeIfPresent(SyncScope.self, forKey: .podcastScope) ?? .nothing
+        podcastShows = try c.decodeIfPresent(Set<String>.self, forKey: .podcastShows) ?? []
+        podcastFolder = try c.decodeIfPresent(String.self, forKey: .podcastFolder)
     }
 }
 
@@ -273,7 +301,7 @@ public enum SyncPlanner {
 
     /// Which library tracks belong on the device, and which playlists to write.
     public static func selection(library: [Track], playlists: [(Playlist, [Int64])],
-                                 settings s: DeviceSettings) -> ([Track], [PlaylistContent]) {
+                                 settings s: DeviceSettings, podcasts: [Int64: PodcastSyncInfo] = [:]) -> ([Track], [PlaylistContent]) {
         let music = library.filter { $0.mediaKind == MediaKind.music }
         let pool = s.onlyChecked ? music.filter(\.enabled) : music
         var chosen: [Track]
@@ -306,8 +334,16 @@ public enum SyncPlanner {
         case .selected: chosen += books.filter { s.books.contains(albumKey($0)) }
         case .nothing: break
         }
+        // podcasts: only downloaded, unplayed episodes (played ones drop off the device on the next sync)
+        let unplayed = library.filter { t in t.isPodcast && t.id.flatMap { podcasts[$0] }.map { !$0.played } == true }
+        switch s.podcastScope {
+        case .everything: chosen += unplayed
+        case .selected: chosen += unplayed.filter { podcasts[$0.id ?? -1].map { s.podcastShows.contains($0.feedURL) } == true }
+        case .nothing: break
+        }
         var have = Set(chosen.compactMap(\.id))
         for t in library where s.manualTrackIds.contains(t.id ?? -1) && !have.contains(t.id!) {
+            if t.isPodcast, podcasts[t.id!]?.played != false { continue }   // a played (or unknown) episode isn't carried over
             chosen.append(t); have.insert(t.id!)
         }
         let contents = lists.map { p in PlaylistContent(name: p.0.name, trackIds: p.1.filter { have.contains($0) }) }
@@ -318,8 +354,8 @@ public enum SyncPlanner {
                             profile: DeviceProfile, volume root: URL, nestedBooks: Bool = true) -> SyncPlan {
         let fm = FileManager.default
         var plan = SyncPlan()
-        plan.unsupported = desired.filter { !$0.isAudiobook && !profile.supportsMusic($0) }
-        let desired = desired.filter { $0.isAudiobook || profile.supportsMusic($0) }
+        plan.unsupported = desired.filter { !$0.isSpoken && !profile.supportsMusic($0) }
+        let desired = desired.filter { $0.isSpoken || profile.supportsMusic($0) }
         let playable = Set(desired.compactMap(\.id))
         let playlists = playlists.map { PlaylistContent(name: $0.name, trackIds: $0.trackIds.filter { playable.contains($0) }) }
         plan.desired = desired

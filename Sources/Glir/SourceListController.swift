@@ -4,6 +4,7 @@ import GlirCore
 enum Source: Equatable {
     case library
     case audiobooks
+    case podcasts
     case playlist(Int64)
     case device(URL)
     case cd(URL)
@@ -15,7 +16,7 @@ extension NSPasteboard.PasteboardType {
 }
 
 final class SourceNode: NSObject {
-    enum Kind: Equatable { case header, library, audiobooks, playlist(Int64), device(URL), cd(URL) }
+    enum Kind: Equatable { case header, library, audiobooks, podcasts, playlist(Int64), device(URL), cd(URL) }
     let kind: Kind
     var title: String
     var children: [SourceNode] = []
@@ -52,6 +53,7 @@ final class SourceListController: NSViewController, NSOutlineViewDataSource, NSO
     private let libraryHeader = SourceNode(.header, "LIBRARY")
     private let musicNode = SourceNode(.library, "Music")
     private let audiobooksNode = SourceNode(.audiobooks, "Audiobooks")
+    private let podcastsNode = SourceNode(.podcasts, "Podcasts")
     private let playlistsHeader = SourceNode(.header, "PLAYLISTS")
     private let devicesHeader = SourceNode(.header, "DEVICES")
     private var roots: [SourceNode] {
@@ -68,7 +70,7 @@ final class SourceListController: NSViewController, NSOutlineViewDataSource, NSO
         self.devices = devices
         self.cds = cds
         super.init(nibName: nil, bundle: nil)
-        libraryHeader.children = [musicNode, audiobooksNode]
+        libraryHeader.children = [musicNode, audiobooksNode, podcastsNode]
     }
     required init?(coder: NSCoder) { fatalError() }
 
@@ -191,6 +193,7 @@ final class SourceListController: NSViewController, NSOutlineViewDataSource, NSO
             switch s {
             case .library: return musicNode
             case .audiobooks: return audiobooksNode
+            case .podcasts: return podcastsNode
             case .playlist(let id): return findNode(id, in: playlistsHeader.children)
             case .device(let url): return devicesHeader.children.first { $0.kind == .device(url) }
             case .cd(let url): return devicesHeader.children.first { $0.kind == .cd(url) }
@@ -262,6 +265,7 @@ final class SourceListController: NSViewController, NSOutlineViewDataSource, NSO
         if case .device = node.kind { symbol = NSImage(systemSymbolName: "ipod", accessibilityDescription: nil) != nil ? "ipod" : "externaldrive.fill" }
         if case .cd = node.kind { symbol = "opticaldisc" }
         if node.kind == .audiobooks { symbol = "book.closed" }
+        if node.kind == .podcasts { symbol = "dot.radiowaves.left.and.right" }
         let iv = NSImageView(image: NSImage(systemSymbolName: symbol, accessibilityDescription: nil) ?? NSImage())
         iv.translatesAutoresizingMaskIntoConstraints = false
         iv.contentTintColor = node.kind == .library ? Theme.selection : NSColor(white: 0.35, alpha: 1)
@@ -330,6 +334,7 @@ final class SourceListController: NSViewController, NSOutlineViewDataSource, NSO
         switch node.kind {
         case .library: selected = .library
         case .audiobooks: selected = .audiobooks
+        case .podcasts: selected = .podcasts
         case .playlist(let id): selected = .playlist(id)
         case .device(let url): selected = .device(url)
         case .cd(let url): selected = .cd(url)
@@ -489,7 +494,7 @@ final class SourceListController: NSViewController, NSOutlineViewDataSource, NSO
             if hasTracks { return [] }   // already in the library
             o.setDropItem(node, dropChildIndex: NSOutlineViewDropOnItemIndex)
             return .copy
-        case .cd: return []
+        case .cd, .podcasts: return []
         case .device(let url):
             guard hasTracks, devices.device(at: url)?.isSetUp == true else { return [] }
             o.setDropItem(node, dropChildIndex: NSOutlineViewDropOnItemIndex)
@@ -537,7 +542,7 @@ final class SourceListController: NSViewController, NSOutlineViewDataSource, NSO
             guard !ids.isEmpty else { return false }
             devices.addManually(ids, to: url)
             return true
-        case .cd: return false
+        case .cd, .podcasts: return false
         }
         if !ids.isEmpty, let t = target { store.add(ids, toPlaylist: t); return true }
         if !urls.isEmpty { store.importURLs(urls, addTo: target); return true }
