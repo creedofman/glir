@@ -21,6 +21,11 @@ enum Prefs {
         get { UserDefaults.standard.object(forKey: "ejectAfterImport") as? Bool ?? true }
         set { UserDefaults.standard.set(newValue, forKey: "ejectAfterImport") }
     }
+    /// Playback speed for audiobooks (music always plays at 1×).
+    static var audiobookSpeed: Float {
+        get { let v = UserDefaults.standard.float(forKey: "audiobookSpeed"); return v > 0 ? v : 1 }
+        set { UserDefaults.standard.set(newValue, forKey: "audiobookSpeed") }
+    }
     static var acoustIDKey: String {
         get { UserDefaults.standard.string(forKey: "acoustIDKey") ?? "" }
         set { UserDefaults.standard.set(newValue.trimmingCharacters(in: .whitespaces), forKey: "acoustIDKey") }

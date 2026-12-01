@@ -20,7 +20,7 @@ final class LibraryStore {
     private(set) var tracksById: [Int64: Track] = [:]
     private(set) var playlists: [Playlist] = []
     private(set) var isImporting = false
-    private var pendingImports: [([URL], Int64?)] = []
+    private var pendingImports: [([URL], Int64?, ImportKind)] = []
 
     init() throws {
         try LibraryPaths.ensureExists()
@@ -53,6 +53,16 @@ final class LibraryStore {
     func update(_ t: Track) {
         try? db.update(t)
         reloadTracks()
+    }
+
+    /// Saves an audiobook resume position quietly (no reload, no re-sync).
+    func setBookmark(_ id: Int64, _ seconds: Double) {
+        try? db.setBookmark(id: id, seconds: seconds)
+        if var t = tracksById[id] {
+            t.bookmark = seconds
+            tracksById[id] = t
+            if let i = tracks.firstIndex(where: { $0.id == id }) { tracks[i] = t }
+        }
     }
 
     func markPlayed(_ id: Int64) {
@@ -199,14 +209,14 @@ final class LibraryStore {
     // MARK: Import
 
     /// Imports files/folders; if `playlist` is set, imported tracks are also added to it.
-    func importURLs(_ urls: [URL], addTo playlist: Int64? = nil) {
-        if isImporting { pendingImports.append((urls, playlist)); return }
+    func importURLs(_ urls: [URL], addTo playlist: Int64? = nil, kind: ImportKind = .auto) {
+        if isImporting { pendingImports.append((urls, playlist, kind)); return }
         let files = LibraryImporter.collectFiles(urls)
         guard !files.isEmpty else { return }
         isImporting = true
         let importer = self.importer
         Task.detached {
-            let result = await importer.importFiles(files) { p in
+            let result = await importer.importFiles(files, kind: kind) { p in
                 DispatchQueue.main.async {
                     NotificationCenter.default.post(name: .importProgress, object: nil,
                                                     userInfo: ["index": p.index, "total": p.total, "name": p.name])
@@ -231,8 +241,8 @@ final class LibraryStore {
             alert.runModal()
         }
         if !pendingImports.isEmpty {
-            let (urls, pid) = pendingImports.removeFirst()
-            importURLs(urls, addTo: pid)
+            let (urls, pid, kind) = pendingImports.removeFirst()
+            importURLs(urls, addTo: pid, kind: kind)
         }
     }
 }

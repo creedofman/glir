@@ -23,6 +23,13 @@ public enum EncoderSetting: String, CaseIterable, Codable {
     }
 }
 
+/// What an import should become.
+public enum ImportKind: Sendable {
+    case auto        // .m4b or an "Audiobook" genre → audiobook; everything else → music
+    case music
+    case audiobook
+}
+
 public struct ImportProgress {
     public var index: Int
     public var total: Int
@@ -76,12 +83,13 @@ public final class LibraryImporter: @unchecked Sendable {
         !u.lastPathComponent.hasPrefix("._") && audioExtensions.contains(u.pathExtension.lowercased())
     }
 
-    public func importFiles(_ files: [URL], progress: @escaping (ImportProgress) -> Void) async -> ImportResult {
+    public func importFiles(_ files: [URL], kind: ImportKind = .auto,
+                            progress: @escaping (ImportProgress) -> Void) async -> ImportResult {
         var result = ImportResult()
         for (i, f) in files.enumerated() {
             progress(ImportProgress(index: i + 1, total: files.count, name: f.deletingPathExtension().lastPathComponent))
             do {
-                result.imported.append(try await importOne(f))
+                result.imported.append(try await importOne(f, kind: kind))
             } catch {
                 result.failures.append((f, error.localizedDescription))
             }
@@ -90,15 +98,37 @@ public final class LibraryImporter: @unchecked Sendable {
     }
 
     /// Imports one file. `overrideTag` replaces whatever metadata the source has (used for CD rips).
-    public func importOne(_ source: URL, overrideTag: ID3Tag? = nil) async throws -> Track {
+    /// Audiobook formats the Y2 plays that are kept as-is (M4B keeps its chapters).
+    public static let audiobookPassthrough: Set<String> = ["mp3", "m4b", "m4a"]
+
+    static func looksLikeAudiobook(ext: String, genre: String?) -> Bool {
+        if ext == "m4b" { return true }
+        let g = (genre ?? "").lowercased()
+        return g.contains("audiobook") || g.contains("audio book") || g == "spoken word" || g == "speech"
+    }
+
+    public func importOne(_ source: URL, overrideTag: ID3Tag? = nil, kind: ImportKind = .auto) async throws -> Track {
         let fm = FileManager.default
-        let isMP3 = source.pathExtension.lowercased() == "mp3"
+        let ext = source.pathExtension.lowercased()
+        let isMP3 = ext == "mp3"
         var tag: ID3Tag
         var workFile = source
         var tempDir: URL?
         defer { if let t = tempDir { try? fm.removeItem(at: t) } }
 
-        if isMP3 {
+        // Decide the media kind up front: audiobooks in MP3/M4B/M4A are kept as they are.
+        let quickGenre = overrideTag?.genre ?? (isMP3 ? ID3Reader.read(url: source)?.genre : nil) ?? (isMP3 ? nil : probeMetadata(source).genre)
+        let audiobook: Bool
+        switch kind {
+        case .music: audiobook = false
+        case .audiobook: audiobook = true
+        case .auto: audiobook = Self.looksLikeAudiobook(ext: ext, genre: quickGenre)
+        }
+
+        if audiobook && !isMP3 && Self.audiobookPassthrough.contains(ext) {
+            tag = overrideTag ?? probeMetadata(source)
+            tag.artwork = nil   // stays inside the file; the library only records that it exists
+        } else if isMP3 {
             tag = overrideTag ?? ID3Reader.read(url: source) ?? ID3Tag()
             if overrideTag != nil {   // re-tag a copy rather than the original
                 let tmp = fm.temporaryDirectory.appendingPathComponent("glir-" + UUID().uuidString)
@@ -136,8 +166,13 @@ public final class LibraryImporter: @unchecked Sendable {
         var track = Track(relativePath: "")
         track.title = source.deletingPathExtension().lastPathComponent
         track.apply(tag)
+        track.mediaKind = audiobook ? MediaKind.audiobook : MediaKind.music
+        let outExt = workFile.pathExtension.lowercased().isEmpty ? "mp3" : workFile.pathExtension.lowercased()
+        if workFile == source && !isMP3 {   // passthrough M4B/M4A
+            track.hasArtwork = ArtworkReader.artwork(source) != nil
+        }
 
-        let rel = FileNaming.unique(FileNaming.relativePath(for: track)) { candidate in
+        let rel = FileNaming.unique(FileNaming.relativePath(for: track, ext: outExt)) { candidate in
             fm.fileExists(atPath: self.mediaRoot.appendingPathComponent(candidate).path)
                 || ((try? self.db.pathExists(candidate)) ?? false)
         }
@@ -198,8 +233,24 @@ public final class LibraryImporter: @unchecked Sendable {
         return tag
     }
 
-    /// Pulls embedded cover art out as JPEG, if the source has any.
     func extractArtwork(_ url: URL, ffmpeg: URL, into dir: URL) -> Data? {
+        ArtworkReader.extract(url, ffmpeg: ffmpeg, into: dir)
+    }
+}
+
+/// Reads embedded cover art from any supported file.
+public enum ArtworkReader {
+    public static func artwork(_ url: URL) -> Data? {
+        if url.pathExtension.lowercased() == "mp3" { return ID3Reader.read(url: url)?.artwork }
+        guard let ffmpeg = ExternalTools.ffmpeg else { return nil }
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("glir-art-" + UUID().uuidString)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        return extract(url, ffmpeg: ffmpeg, into: dir)
+    }
+
+    /// Pulls embedded cover art out as JPEG, if the file has any.
+    static func extract(_ url: URL, ffmpeg: URL, into dir: URL) -> Data? {
         let out = dir.appendingPathComponent("cover.jpg")
         guard let r = try? ExternalTools.run(ffmpeg, [
             "-nostdin", "-y", "-loglevel", "error", "-i", url.path,

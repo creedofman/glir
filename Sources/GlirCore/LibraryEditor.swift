@@ -20,6 +20,8 @@ public struct TrackEdit {
     public var compilation: Bool?
     public var rating: Int?
     public var enabled: Bool?
+    /// "music" or "audiobook": moves the file between the Music and Audiobooks folders.
+    public var mediaKind: String?
     public var artwork: ArtworkChange = .keep
 
     public init() {}
@@ -28,7 +30,7 @@ public struct TrackEdit {
     public var touchesFile: Bool {
         title != nil || artist != nil || albumArtist != nil || album != nil || genre != nil || composer != nil
             || comment != nil || year != nil || trackNumber != nil || trackCount != nil || discNumber != nil
-            || discCount != nil || compilation != nil || artwork != .keep
+            || discCount != nil || compilation != nil || artwork != .keep || mediaKind != nil
     }
 
     public var isEmpty: Bool { !touchesFile && rating == nil && enabled == nil }
@@ -50,6 +52,7 @@ public struct TrackEdit {
         if let v = compilation { t.compilation = v }
         if let v = rating { t.rating = v }
         if let v = enabled { t.enabled = v }
+        if let v = mediaKind { t.mediaKind = v }
         return t
     }
 }
@@ -72,7 +75,8 @@ public final class LibraryEditor: @unchecked Sendable {
             var t = edit.applied(to: original)
             if edit.touchesFile {
                 let url = mediaRoot.appendingPathComponent(original.relativePath)
-                if url.pathExtension.lowercased() == "mp3" {
+                let ext = url.pathExtension.lowercased()
+                if ext == "mp3" {
                     let artwork: Data?
                     switch edit.artwork {
                     case .keep: artwork = ID3Reader.read(url: url)?.artwork
@@ -81,6 +85,10 @@ public final class LibraryEditor: @unchecked Sendable {
                     }
                     try ID3Writer.update(t.makeTag(artwork: artwork), at: url)
                     t.hasArtwork = artwork != nil
+                } else if MP4Tagger.extensions.contains(ext) {
+                    try MP4Tagger.write(t, artwork: edit.artwork, to: url)
+                    if case .set = edit.artwork { t.hasArtwork = true }
+                    if case .remove = edit.artwork { t.hasArtwork = false }
                 }
                 t.relativePath = try reorganize(from: original.relativePath, to: t)
                 let attrs = try FileManager.default.attributesOfItem(atPath: mediaRoot.appendingPathComponent(t.relativePath).path)
@@ -130,5 +138,47 @@ public final class LibraryEditor: @unchecked Sendable {
             try? fm.removeItem(at: d)
             d = d.deletingLastPathComponent()
         }
+    }
+}
+
+/// Rewrites tags of MP4-family files (M4A/M4B) by remuxing with ffmpeg: no re-encoding,
+/// chapters and other streams kept.
+public enum MP4Tagger {
+    public static let extensions: Set<String> = ["m4a", "m4b", "mp4", "aac"]
+
+    public static func write(_ t: Track, artwork: TrackEdit.ArtworkChange, to url: URL) throws {
+        guard let ffmpeg = ExternalTools.ffmpeg else { throw ExternalTools.ToolError.missing("ffmpeg") }
+        let fm = FileManager.default
+        let tmpDir = fm.temporaryDirectory.appendingPathComponent("glir-mp4-" + UUID().uuidString)
+        try fm.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tmpDir) }
+        let out = tmpDir.appendingPathComponent("tagged." + url.pathExtension)
+        var args = ["-nostdin", "-y", "-loglevel", "error", "-i", url.path]
+        switch artwork {
+        case .keep:
+            args += ["-map", "0", "-c", "copy"]
+        case .remove:
+            args += ["-map", "0:a", "-map", "0:s?", "-c", "copy"]
+        case .set(let data):
+            let cover = tmpDir.appendingPathComponent("cover.jpg")
+            try data.write(to: cover)
+            args = ["-nostdin", "-y", "-loglevel", "error", "-i", url.path, "-i", cover.path,
+                    "-map", "0:a", "-map", "0:s?", "-map", "1", "-c", "copy", "-disposition:v:0", "attached_pic"]
+        }
+        func pair(_ a: Int?, _ b: Int?) -> String {
+            guard let a else { return "" }
+            if let b { return "\(a)/\(b)" }
+            return "\(a)"
+        }
+        args += ["-map_metadata", "0", "-map_chapters", "0",
+                 "-metadata", "title=\(t.title)", "-metadata", "artist=\(t.artist)",
+                 "-metadata", "album_artist=\(t.albumArtist)", "-metadata", "album=\(t.album)",
+                 "-metadata", "genre=\(t.genre)", "-metadata", "composer=\(t.composer)",
+                 "-metadata", "comment=\(t.comment)", "-metadata", "date=\(t.year.map(String.init) ?? "")",
+                 "-metadata", "track=\(pair(t.trackNumber, t.trackCount))",
+                 "-metadata", "disc=\(pair(t.discNumber, t.discCount))", out.path]
+        let r = try ExternalTools.run(ffmpeg, args)
+        guard r.status == 0, fm.fileExists(atPath: out.path) else { throw ExternalTools.ToolError.failed("ffmpeg", r.stderr) }
+        _ = try fm.replaceItemAt(url, withItemAt: out)
     }
 }

@@ -2,7 +2,7 @@ import AppKit
 import GlirCore
 
 @MainActor
-final class MainWindowController: NSWindowController, NSWindowDelegate, NSSplitViewDelegate {
+final class MainWindowController: NSWindowController, NSWindowDelegate, NSSplitViewDelegate, AlbumViewHost, NSMenuItemValidation {
     let store: LibraryStore
     let player: PlayerController
     let devices: DeviceManager
@@ -11,7 +11,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSSplitV
     let sourceList: SourceListController
     let trackList: TrackListController
     let deviceView: DeviceViewController
+    let albumList = AlbumListController()
+    let albumGrid = AlbumGridController()
     private let contentHost = NSView()
+    private let viewSwitch = NSSegmentedControl()
+    /// 0 = song list, 1 = album list, 2 = grid
+    private var viewMode = LibraryPaths.isTestMode ? 0 : UserDefaults.standard.integer(forKey: "viewMode")
+    private var showingTracks = true
 
     private let lcd = LCDView()
     private let searchField = NSSearchField()
@@ -88,6 +94,21 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSSplitV
         searchField.font = .systemFont(ofSize: 11)
         let searchLabel = Theme.etchedLabel("Search", size: 10)
 
+        viewSwitch.segmentCount = 3
+        viewSwitch.trackingMode = .selectOne
+        viewSwitch.segmentStyle = .texturedRounded
+        viewSwitch.controlSize = .small
+        for (i, (sym, tip)) in [("list.bullet", "List"), ("rectangle.grid.1x2", "Album List"), ("square.grid.3x3", "Grid")].enumerated() {
+            viewSwitch.setImage(NSImage(systemSymbolName: sym, accessibilityDescription: tip), forSegment: i)
+            viewSwitch.setWidth(30, forSegment: i)
+            viewSwitch.setToolTip(tip, forSegment: i)
+        }
+        viewSwitch.selectedSegment = viewMode
+        viewSwitch.target = self
+        viewSwitch.action = #selector(viewSwitchChanged)
+        viewSwitch.translatesAutoresizingMaskIntoConstraints = false
+        let viewLabel = Theme.etchedLabel("View", size: 10)
+
         // middle: inset split view
         let frame = InsetBorderView()
         frame.translatesAutoresizingMaskIntoConstraints = false
@@ -97,7 +118,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSSplitV
         split.translatesAutoresizingMaskIntoConstraints = false
         split.addArrangedSubview(sourceList.view)
         split.addArrangedSubview(contentHost)
-        show(trackList.view)
+        albumList.host = self
+        albumGrid.host = self
+        showLibraryView()
         split.setHoldingPriority(.init(260), forSubviewAt: 0)
         frame.addSubview(split)
 
@@ -111,7 +134,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSSplitV
         repeatButton.action = { [weak self] in self?.cycleRepeat(nil) }
         statusLabel.alignment = .center
 
-        for v in [prev, playButton, next, volLow, volume, volHigh, lcd, searchField, searchLabel, frame,
+        for v in [prev, playButton, next, volLow, volume, volHigh, lcd, searchField, searchLabel, viewSwitch, viewLabel, frame,
                   plus, shuffleButton, repeatButton, statusLabel] as [NSView] { root.addSubview(v) }
 
         let topCenter: CGFloat = 46
@@ -133,7 +156,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSSplitV
 
             lcd.centerXAnchor.constraint(equalTo: root.centerXAnchor).withPriority(.defaultLow),
             lcd.leadingAnchor.constraint(greaterThanOrEqualTo: volHigh.trailingAnchor, constant: 16),
-            lcd.trailingAnchor.constraint(lessThanOrEqualTo: searchField.leadingAnchor, constant: -16),
+            lcd.trailingAnchor.constraint(lessThanOrEqualTo: viewSwitch.leadingAnchor, constant: -16),
+            viewSwitch.trailingAnchor.constraint(equalTo: searchField.leadingAnchor, constant: -14),
+            viewSwitch.centerYAnchor.constraint(equalTo: searchField.centerYAnchor),
+            viewLabel.centerXAnchor.constraint(equalTo: viewSwitch.centerXAnchor),
+            viewLabel.topAnchor.constraint(equalTo: searchLabel.topAnchor),
             lcd.widthAnchor.constraint(equalToConstant: 440).withPriority(.init(600)),
             lcd.widthAnchor.constraint(greaterThanOrEqualToConstant: 240),
             lcd.heightAnchor.constraint(equalToConstant: 52),
@@ -200,19 +227,25 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSSplitV
     private func sourceSelected(_ s: Source) {
         switch s {
         case .device(let url):
+            showingTracks = false
+            viewSwitch.isEnabled = false
             show(deviceView.view)
             deviceView.volume = url
             searchField.isEnabled = false
             statusLabel.stringValue = ""
         case .cd(let url):
+            showingTracks = false
+            viewSwitch.isEnabled = false
             show(cdView.view)
             cdView.volume = url
             searchField.isEnabled = false
             statusLabel.stringValue = ""
         default:
-            show(trackList.view)
+            showingTracks = true
+            viewSwitch.isEnabled = true
             searchField.isEnabled = true
             trackList.source = s
+            showLibraryView()
             trackList.updateStatus()
         }
     }
@@ -225,8 +258,18 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSSplitV
         cds.onNewDisc = { [weak self] url in self?.sourceList.select(.cd(url)) }
         trackList.onLookUp = { [weak self] in self?.lookUpOnline(nil) }
         trackList.onGetArtwork = { [weak self] in self?.getAlbumArtwork(nil) }
+        trackList.onDisplayedChange = { [weak self] list in self?.displayedChanged(list) }
         trackList.updateStatus()
-        player.queueProvider = { [weak self] in self?.trackList.currentQueue() }
+        displayedChanged(trackList.displayedTracks)
+        ArtworkCache.shared.urlFor = { [weak self] t in self?.store.url(for: t) ?? URL(fileURLWithPath: "/") }
+        player.queueProvider = { [weak self] in
+            guard let self else { return nil }
+            switch self.viewMode {
+            case 1: return self.albumList.currentQueue()
+            case 2: return self.albumGrid.currentQueue()
+            default: return self.trackList.currentQueue()
+            }
+        }
         let nc = NotificationCenter.default
         nc.addObserver(self, selector: #selector(refreshLCD), name: .playerStateChanged, object: nil)
         nc.addObserver(self, selector: #selector(refreshLCD), name: .playerTick, object: nil)
@@ -307,7 +350,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSSplitV
     }
 
     @objc func newPlaylistFromSelection(_ sender: Any?) {
-        if let id = trackList.newPlaylistFromSelection() { sourceList.beginRename(playlist: id) }
+        let ids = activeSelection().compactMap(\.id)
+        if let id = store.createPlaylist(name: "untitled playlist", trackIds: ids)?.id { sourceList.beginRename(playlist: id) }
     }
 
     @objc func addToLibrary(_ sender: Any?) {
@@ -330,7 +374,134 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSSplitV
         }
     }
 
-    @objc func showInFinder(_ sender: Any?) { trackList.showInFinder() }
+    @objc func showInFinder(_ sender: Any?) {
+        if viewMode == 0 { trackList.showInFinder(); return }
+        NSWorkspace.shared.activateFileViewerSelecting(activeSelection().map { store.url(for: $0) })
+    }
+
+    @objc func addAudiobooks(_ sender: Any?) {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = true
+        panel.prompt = "Add"
+        panel.message = "Choose audiobook files or folders (M4B, M4A, MP3). M4B and M4A files are kept as they are, so chapters survive."
+        panel.beginSheetModal(for: window!) { [weak self] resp in
+            guard resp == .OK else { return }
+            MainActor.assumeIsolated {
+                self?.store.importURLs(panel.urls, kind: .audiobook)
+                self?.sourceList.select(.audiobooks)
+            }
+        }
+    }
+
+    // MARK: Views (List / Album List / Grid)
+
+    @objc private func viewSwitchChanged() { applyViewMode(viewSwitch.selectedSegment) }
+    @objc func setViewMode(_ sender: NSMenuItem) { applyViewMode(sender.tag) }
+
+    private func applyViewMode(_ m: Int) {
+        viewMode = m
+        viewSwitch.selectedSegment = m
+        if !LibraryPaths.isTestMode { UserDefaults.standard.set(m, forKey: "viewMode") }
+        if showingTracks { showLibraryView() }
+    }
+
+    func setViewModeForDemo(_ m: Int) { applyViewMode(m) }
+
+    private func showLibraryView() {
+        switch viewMode {
+        case 1: albumList.show(trackList.displayedTracks); show(albumList.view)
+        case 2: albumGrid.show(trackList.displayedTracks); show(albumGrid.view)
+        default: show(trackList.view)
+        }
+    }
+
+    private func displayedChanged(_ list: [Track]) {
+        switch viewMode {
+        case 1: albumList.show(list)
+        case 2: albumGrid.show(list)
+        default: break
+        }
+    }
+
+    /// The selected songs in whichever view is showing.
+    func activeSelection() -> [Track] {
+        switch viewMode {
+        case 1: return albumList.selectedTracks()
+        case 2: return albumGrid.selectedTracks()
+        default: return trackList.selectedTracks()
+        }
+    }
+
+    func selectionChanged() {}
+
+    /// Context menu for the album views.
+    func trackMenu(for tracks: [Track]) -> NSMenu {
+        let m = NSMenu()
+        func add(_ title: String, _ sel: Selector) { m.addItem(withTitle: title, action: sel, keyEquivalent: "").target = self }
+        add("Play", #selector(playSelection(_:)))
+        m.addItem(.separator())
+        add("Get Info", #selector(getInfo(_:)))
+        add("Look Up Online…", #selector(lookUpOnline(_:)))
+        add("Identify by Sound…", #selector(identifyBySound(_:)))
+        add("Get Album Artwork", #selector(getAlbumArtwork(_:)))
+        m.addItem(.separator())
+        add("New Playlist from Selection", #selector(newPlaylistFromSelection(_:)))
+        let pl = NSMenuItem(title: "Add to Playlist", action: nil, keyEquivalent: "")
+        pl.submenu = NSMenu()
+        for p in store.playlists {
+            let i = pl.submenu!.addItem(withTitle: p.name, action: #selector(addSelectionToPlaylist(_:)), keyEquivalent: "")
+            i.target = self
+            i.representedObject = p.id
+        }
+        pl.isEnabled = !store.playlists.isEmpty
+        m.addItem(pl)
+        let allBooks = !tracks.isEmpty && tracks.allSatisfy(\.isAudiobook)
+        let k = m.addItem(withTitle: allBooks ? "Mark as Music" : "Mark as Audiobook", action: #selector(markKind(_:)), keyEquivalent: "")
+        k.target = self
+        k.representedObject = allBooks ? MediaKind.music : MediaKind.audiobook
+        m.addItem(.separator())
+        add("Show in Finder", #selector(showInFinder(_:)))
+        return m
+    }
+
+    @objc func playSelection(_ sender: Any?) {
+        let ids = activeSelection().compactMap(\.id)
+        if !ids.isEmpty { player.play(queue: ids, startAt: 0) }
+    }
+
+    @objc private func addSelectionToPlaylist(_ item: NSMenuItem) {
+        guard let pid = item.representedObject as? Int64 else { return }
+        store.add(activeSelection().compactMap(\.id), toPlaylist: pid)
+    }
+
+    @objc private func markKind(_ item: NSMenuItem) {
+        guard let kind = item.representedObject as? String else { return }
+        var e = TrackEdit(); e.mediaKind = kind
+        store.applyEdit(e, to: activeSelection())
+    }
+
+    // MARK: Audiobook speed
+
+    static let speeds: [Float] = [0.75, 1, 1.25, 1.5, 1.75, 2]
+    static func speedLabel(_ r: Float) -> String {
+        r == 1 ? "Normal (1×)" : String(format: "%g×", r)
+    }
+    @objc func setSpeed(_ sender: NSMenuItem) { player.setAudiobookSpeed(Float(sender.tag) / 100) }
+
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        switch item.action {
+        case #selector(setViewMode(_:)):
+            item.state = item.tag == viewMode ? .on : .off
+            return showingTracks
+        case #selector(setSpeed(_:)):
+            item.state = item.tag == Int((Prefs.audiobookSpeed * 100).rounded()) ? .on : .off
+            return true
+        default:
+            return true
+        }
+    }
 
     private lazy var infoWindow: InfoWindowController = {
         let w = InfoWindowController(store: store)
@@ -341,7 +512,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSSplitV
     lazy var lookupWindow = LookupWindowController(store: store)
 
     @objc func lookUpOnline(_ sender: Any?) {
-        let sel = trackList.selectedTracks()
+        let sel = activeSelection()
         guard !sel.isEmpty else { NSSound.beep(); return }
         lookupWindow.start(sel)
     }
@@ -352,7 +523,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSSplitV
     /// Fingerprints the selected files, identifies them with AcoustID, groups them into albums,
     /// and opens the lookup window on the result.
     @objc func identifyBySound(_ sender: Any?) {
-        let sel = trackList.selectedTracks()
+        let sel = activeSelection()
         guard !sel.isEmpty else { NSSound.beep(); return }
         guard Fingerprinter.fpcalc != nil else {
             let a = NSAlert(); a.messageText = "Identify by Sound needs Chromaprint's fpcalc tool, which wasn't found."; a.runModal(); return
@@ -412,12 +583,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSSplitV
     }
 
     @objc func getAlbumArtwork(_ sender: Any?) {
-        let sel = trackList.selectedTracks()
+        let sel = activeSelection()
         store.fetchArtwork(for: sel.isEmpty ? store.tracks : sel, onlyMissing: sel.isEmpty)
     }
 
     @objc func getInfo(_ sender: Any?) {
-        let sel = trackList.selectedTracks()
+        let sel = activeSelection()
         guard !sel.isEmpty else { NSSound.beep(); return }
         infoWindow.show(sel)
     }

@@ -2,6 +2,8 @@ import Foundation
 import GRDB
 
 public enum LibraryPaths {
+    /// True when running against a throwaway library (GLIR_LIBRARY_ROOT); test runs leave real settings alone.
+    public static var isTestMode: Bool { ProcessInfo.processInfo.environment["GLIR_LIBRARY_ROOT"] != nil }
     /// `GLIR_LIBRARY_ROOT` overrides the location (used for testing with a throwaway library).
     public static var root: URL {
         if let p = ProcessInfo.processInfo.environment["GLIR_LIBRARY_ROOT"], !p.isEmpty {
@@ -101,6 +103,11 @@ public final class LibraryDatabase: @unchecked Sendable {
                 t.column("position", .integer).notNull()
             }
         }
+        m.registerMigration("v2-audiobooks") { db in
+            try db.alter(table: "track") { t in
+                t.add(column: "bookmark", .double).notNull().defaults(to: 0)
+            }
+        }
         return m
     }
 
@@ -133,6 +140,13 @@ public final class LibraryDatabase: @unchecked Sendable {
 
     public func deleteTracks(ids: [Int64]) throws {
         _ = try dbQueue.write { try Track.deleteAll($0, keys: ids) }
+    }
+
+    /// Saves an audiobook's resume position. Doesn't touch dateModified (that would trigger a re-sync).
+    public func setBookmark(id: Int64, seconds: Double) throws {
+        try dbQueue.write { db in
+            try db.execute(sql: "UPDATE track SET bookmark = ? WHERE id = ?", arguments: [seconds, id])
+        }
     }
 
     public func markPlayed(id: Int64, at date: Date = Date()) throws {

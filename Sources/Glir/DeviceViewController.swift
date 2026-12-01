@@ -120,6 +120,7 @@ final class DeviceViewController: NSViewController {
 
     // settings panel
     private let settingsBox = NSStackView()
+    private var settingsScroll: NSScrollView?
     private let autoSync = NSButton(checkboxWithTitle: "Sync automatically when this device is connected", target: nil, action: nil)
     private let onlyChecked = NSButton(checkboxWithTitle: "Sync only checked songs", target: nil, action: nil)
     private let scopeEverything = NSButton(radioButtonWithTitle: "Entire music library", target: nil, action: nil)
@@ -129,6 +130,11 @@ final class DeviceViewController: NSViewController {
     private let artistsList = CheckList(title: "Artists")
     private let albumsList = CheckList(title: "Albums")
     private let genresList = CheckList(title: "Genres")
+    private let booksAll = NSButton(radioButtonWithTitle: "All audiobooks", target: nil, action: nil)
+    private let booksSelected = NSButton(radioButtonWithTitle: "Selected books", target: nil, action: nil)
+    private let booksNone = NSButton(radioButtonWithTitle: "No audiobooks", target: nil, action: nil)
+    private let booksList = CheckList(title: "Books")
+    private let bookLayout = NSPopUpButton()
     private let manualLabel = NSTextField(labelWithString: "")
     private let manualClear = NSButton(title: "Clear", target: nil, action: nil)
     private let planLabel = NSTextField(labelWithString: "")
@@ -195,7 +201,7 @@ final class DeviceViewController: NSViewController {
         setupText.widthAnchor.constraint(lessThanOrEqualToConstant: 640).isActive = true
 
         // --- settings panel
-        for b in [autoSync, onlyChecked, scopeEverything, scopeSelected, scopeNothing] {
+        for b in [autoSync, onlyChecked, scopeEverything, scopeSelected, scopeNothing, booksAll, booksSelected, booksNone] {
             b.target = self
             b.action = #selector(settingChanged(_:))
             b.font = .systemFont(ofSize: 12)
@@ -211,6 +217,33 @@ final class DeviceViewController: NSViewController {
         artistsList.onToggle = { [weak self] k, on in self?.toggle(\.artists, k, on) }
         albumsList.onToggle = { [weak self] k, on in self?.toggle(\.albums, k, on) }
         genresList.onToggle = { [weak self] k, on in self?.toggle(\.genres, k, on) }
+        booksList.onToggle = { [weak self] k, on in self?.toggle(\.books, k, on) }
+        let bookHeading = NSTextField(labelWithString: "Sync audiobooks:")
+        bookHeading.font = .boldSystemFont(ofSize: 12)
+        bookLayout.controlSize = .small
+        bookLayout.font = .systemFont(ofSize: 11)
+        bookLayout.addItems(withTitles: ["Audiobooks/Author/Book/", "Audiobooks/Author - Book/"])
+        bookLayout.target = self
+        bookLayout.action = #selector(layoutChanged)
+        let layoutLabel = NSTextField(labelWithString: "Folders on the device:")
+        layoutLabel.font = .systemFont(ofSize: 11)
+        let bookNote = NSTextField(wrappingLabelWithString: "Books go in the player's Audiobooks folder so it remembers your place and lets you change speed. M4B chapters are kept.")
+        bookNote.font = .systemFont(ofSize: 10)
+        bookNote.textColor = .secondaryLabelColor
+        bookNote.preferredMaxLayoutWidth = 260
+        bookNote.setContentCompressionResistancePriority(.required, for: .vertical)
+        bookNote.widthAnchor.constraint(equalToConstant: 260).isActive = true
+        let bookRadios = NSStackView(views: [bookHeading, booksAll, booksSelected, booksNone,
+                                             NSStackView(views: [layoutLabel, bookLayout]), bookNote])
+        bookRadios.orientation = .vertical
+        bookRadios.alignment = .leading
+        bookRadios.spacing = 6
+        bookRadios.setCustomSpacing(10, after: booksNone)
+        let booksRow = NSStackView(views: [bookRadios, booksList])
+        booksRow.orientation = .horizontal
+        booksRow.alignment = .top
+        booksRow.spacing = 16
+        booksList.heightAnchor.constraint(equalToConstant: 150).isActive = true
         manualLabel.font = .systemFont(ofSize: 11)
         manualClear.bezelStyle = .rounded
         manualClear.controlSize = .small
@@ -228,15 +261,39 @@ final class DeviceViewController: NSViewController {
         }
         settingsBox.setCustomSpacing(16, after: onlyChecked)
         settingsBox.addArrangedSubview(lists)
+        settingsBox.addArrangedSubview(booksRow)
+        settingsBox.setCustomSpacing(16, after: lists)
+        settingsBox.setCustomSpacing(12, after: booksRow)
         settingsBox.addArrangedSubview(manualRow)
         settingsBox.addArrangedSubview(planLabel)
         lists.widthAnchor.constraint(equalTo: settingsBox.widthAnchor).isActive = true
+        booksRow.widthAnchor.constraint(equalTo: settingsBox.widthAnchor).isActive = true
 
         capacity.translatesAutoresizingMaskIntoConstraints = false
         legend.font = .systemFont(ofSize: 11)
         legend.textColor = .secondaryLabelColor
 
-        for v in [header, setupBox, settingsBox, capacity, legend] as [NSView] {
+        let settingsScroll = NSScrollView()
+        settingsScroll.drawsBackground = false
+        settingsScroll.hasVerticalScroller = true
+        settingsScroll.autohidesScrollers = true
+        settingsScroll.borderType = .noBorder
+        let doc = FlippedView()
+        doc.translatesAutoresizingMaskIntoConstraints = false
+        settingsBox.translatesAutoresizingMaskIntoConstraints = false
+        doc.addSubview(settingsBox)
+        settingsScroll.documentView = doc
+        self.settingsScroll = settingsScroll
+        NSLayoutConstraint.activate([
+            doc.leadingAnchor.constraint(equalTo: settingsScroll.contentView.leadingAnchor),
+            doc.trailingAnchor.constraint(equalTo: settingsScroll.contentView.trailingAnchor),
+            doc.topAnchor.constraint(equalTo: settingsScroll.contentView.topAnchor),
+            settingsBox.leadingAnchor.constraint(equalTo: doc.leadingAnchor),
+            settingsBox.trailingAnchor.constraint(equalTo: doc.trailingAnchor, constant: -14),
+            settingsBox.topAnchor.constraint(equalTo: doc.topAnchor),
+            settingsBox.bottomAnchor.constraint(equalTo: doc.bottomAnchor, constant: -8),
+        ])
+        for v in [header, setupBox, settingsScroll, capacity, legend] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             root.addSubview(v)
         }
@@ -247,10 +304,10 @@ final class DeviceViewController: NSViewController {
             setupBox.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 22),
             setupBox.leadingAnchor.constraint(equalTo: header.leadingAnchor),
             setupBox.trailingAnchor.constraint(lessThanOrEqualTo: header.trailingAnchor),
-            settingsBox.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 22),
-            settingsBox.leadingAnchor.constraint(equalTo: header.leadingAnchor),
-            settingsBox.trailingAnchor.constraint(equalTo: header.trailingAnchor),
-            settingsBox.bottomAnchor.constraint(lessThanOrEqualTo: capacity.topAnchor, constant: -18),
+            settingsScroll.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 18),
+            settingsScroll.leadingAnchor.constraint(equalTo: header.leadingAnchor),
+            settingsScroll.trailingAnchor.constraint(equalTo: header.trailingAnchor, constant: 14),
+            settingsScroll.bottomAnchor.constraint(equalTo: capacity.topAnchor, constant: -14),
             capacity.leadingAnchor.constraint(equalTo: header.leadingAnchor),
             capacity.trailingAnchor.constraint(equalTo: header.trailingAnchor),
             capacity.heightAnchor.constraint(equalToConstant: 20),
@@ -284,7 +341,7 @@ final class DeviceViewController: NSViewController {
         }
         detailLabel.stringValue = detail
         setupBox.isHidden = d.isSetUp
-        settingsBox.isHidden = !d.isSetUp
+        settingsScroll?.isHidden = !d.isSetUp
         syncButton.isHidden = !d.isSetUp
         let busy = devices.syncingVolume == url
         syncButton.title = busy ? "Cancel Sync" : "Sync"
@@ -314,6 +371,15 @@ final class DeviceViewController: NSViewController {
             genresList.items = genres.map { ($0, $0) }
             genresList.checked = s.genres
             for l in [playlistsList, artistsList, albumsList, genresList] { l.isEnabled = enabled }
+            booksAll.state = s.audiobookScope == .everything ? .on : .off
+            booksSelected.state = s.audiobookScope == .selected ? .on : .off
+            booksNone.state = s.audiobookScope == .nothing ? .on : .off
+            let bookKeys = Set(store.tracks.filter(\.isAudiobook).map(DeviceSettings.albumKey))
+                .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+            booksList.items = bookKeys.map { ($0, $0) }
+            booksList.checked = s.books
+            booksList.isEnabled = s.audiobookScope == .selected
+            bookLayout.selectItem(at: s.nestedBooks ? 0 : 1)
             manualLabel.stringValue = s.manualTrackIds.isEmpty
                 ? "Tip: drag songs onto the device in the sidebar to add them to it."
                 : "\(s.manualTrackIds.count) song\(s.manualTrackIds.count == 1 ? "" : "s") added by dragging (always synced)."
@@ -341,10 +407,19 @@ final class DeviceViewController: NSViewController {
         let plan = devices.plan(for: d)
         let f = ByteCountFormatter()
         if plan.isEmpty {
-            planLabel.stringValue = "Up to date: \(plan.desired.count) songs, \(plan.playlists.filter { !$0.trackIds.isEmpty }.count) playlists."
+            let books = Set(plan.desired.filter(\.isAudiobook).map(DeviceSettings.albumKey)).count
+            let songs = plan.desired.filter { !$0.isAudiobook }.count
+            planLabel.stringValue = "Up to date: \(songs) songs, \(books) book\(books == 1 ? "" : "s"), \(plan.playlists.filter { !$0.trackIds.isEmpty }.count) playlists."
         } else {
             var parts: [String] = []
-            if !plan.copies.isEmpty { parts.append("copy \(plan.copies.count) song\(plan.copies.count == 1 ? "" : "s") (\(f.string(fromByteCount: plan.bytesToCopy)))") }
+            if !plan.copies.isEmpty {
+                let bookFiles = plan.copies.filter(\.track.isAudiobook).count
+                let songs = plan.copies.count - bookFiles
+                var what: [String] = []
+                if songs > 0 { what.append("\(songs) song\(songs == 1 ? "" : "s")") }
+                if bookFiles > 0 { what.append("\(bookFiles) audiobook file\(bookFiles == 1 ? "" : "s")") }
+                parts.append("copy " + what.joined(separator: " and ") + " (\(f.string(fromByteCount: plan.bytesToCopy)))")
+            }
             if !plan.deletions.isEmpty { parts.append("remove \(plan.deletions.count)") }
             planLabel.stringValue = "Next sync will " + parts.joined(separator: " and ") + "."
             if plan.bytesToCopy - plan.bytesToFree > d.freeBytes {
@@ -389,9 +464,18 @@ final class DeviceViewController: NSViewController {
             case scopeEverything: s.scope = .everything
             case scopeSelected: s.scope = .selected
             case scopeNothing: s.scope = .nothing
+            case booksAll: s.audiobookScope = .everything
+            case booksSelected: s.audiobookScope = .selected
+            case booksNone: s.audiobookScope = .nothing
             default: break
             }
         }
+        refresh()
+    }
+
+    @objc private func layoutChanged() {
+        guard let url = volume else { return }
+        devices.updateSettings(url) { $0.nestedBooks = self.bookLayout.indexOfSelectedItem == 0 }
         refresh()
     }
 
@@ -420,3 +504,5 @@ final class DeviceViewController: NSViewController {
         devices.eject(url)
     }
 }
+
+final class FlippedView: NSView { override var isFlipped: Bool { true } }

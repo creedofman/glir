@@ -68,7 +68,7 @@ final class PlayerController: NSObject {
             if let (ids, start) = queueProvider?() { play(queue: ids, startAt: start) }
             return
         }
-        if isPlaying { player.pause(); isPlaying = false } else { player.play(); isPlaying = true }
+        if isPlaying { player.pause(); isPlaying = false; saveBookmark() } else { player.play(); isPlaying = true }
         stateChanged()
     }
 
@@ -80,6 +80,7 @@ final class PlayerController: NSObject {
     }
 
     func stop() {
+        saveBookmark()
         player.pause()
         player.replaceCurrentItem(with: nil)
         isPlaying = false
@@ -124,6 +125,7 @@ final class PlayerController: NSObject {
     }
 
     private func load(andPlay: Bool) {
+        saveBookmark()   // the book being switched away from
         // Skip unchecked or missing tracks, like iTunes did.
         var guardCount = 0
         while let t = currentTrack, (!t.enabled || !FileManager.default.fileExists(atPath: store.url(for: t).path)),
@@ -132,19 +134,53 @@ final class PlayerController: NSObject {
             guardCount += 1
         }
         guard let t = currentTrack, guardCount < queue.count else { stop(); return }
-        player.replaceCurrentItem(with: AVPlayerItem(url: store.url(for: t)))
+        let item = AVPlayerItem(url: store.url(for: t))
+        item.audioTimePitchAlgorithm = .spectral   // keeps voices natural at audiobook speeds
+        player.replaceCurrentItem(with: item)
+        player.defaultRate = t.isAudiobook ? Prefs.audiobookSpeed : 1
+        loadedId = t.id
+        // audiobooks pick up where you left off
+        if t.isAudiobook, t.bookmark > 5, t.duration <= 0 || t.bookmark < t.duration - 15 {
+            player.seek(to: CMTime(seconds: t.bookmark, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+        }
         if andPlay { player.play(); isPlaying = true }
+        stateChanged()
+    }
+
+    // MARK: Audiobooks
+
+    private var loadedId: Int64?
+    private var lastBookmarkSave = Date.distantPast
+
+    /// Remembers the position in the audiobook that's loaded (music is ignored).
+    private func saveBookmark() {
+        guard let id = loadedId, let t = store.tracksById[id], t.isAudiobook else { return }
+        let pos = currentTime
+        guard pos.isFinite, abs(pos - t.bookmark) >= 1 else { return }
+        store.setBookmark(id, pos)
+        lastBookmarkSave = Date()
+    }
+
+    /// Changes the audiobook speed (applies straight away if a book is playing).
+    func setAudiobookSpeed(_ rate: Float) {
+        Prefs.audiobookSpeed = rate
+        if currentTrack?.isAudiobook == true {
+            player.defaultRate = rate
+            if isPlaying { player.rate = rate }
+        }
         stateChanged()
     }
 
     @objc private func itemFinished(_ note: Notification) {
         guard (note.object as? AVPlayerItem) === player.currentItem, let id = currentTrackId else { return }
         store.markPlayed(id)
+        if store.tracksById[id]?.isAudiobook == true { store.setBookmark(id, 0); loadedId = nil }   // finished: start over next time
         if repeatMode == .one { seek(toSeconds: 0); player.play(); return }
         advance(by: 1, automatic: true)
     }
 
     private func tick() {
+        if isPlaying, Date().timeIntervalSince(lastBookmarkSave) > 5 { lastBookmarkSave = Date(); saveBookmark() }
         NotificationCenter.default.post(name: .playerTick, object: self)
         updateNowPlayingInfo()
     }

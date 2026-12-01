@@ -17,8 +17,22 @@ public enum FileNaming {
         return out.isEmpty ? "_" : out
     }
 
-    /// `Artist/Album/[d-]NN Title.ext` — compilations go under `Compilations/`.
+    /// Library path. Music: `Artist/Album/[d-]NN Title.ext` (compilations under `Compilations/`).
+    /// Audiobooks: `Audiobooks/Author/Book/NN Title.ext`.
     public static func relativePath(for t: Track, ext: String = "mp3") -> String {
+        if t.isAudiobook { return "Audiobooks/" + bookPath(for: t, ext: ext) }
+        return musicPath(for: t, ext: ext)
+    }
+
+    /// `Author/Book/NN Chapter.ext`, or `Author - Book/NN Chapter.ext` when not nested.
+    public static func bookPath(for t: Track, ext: String = "mp3", nested: Bool = true) -> String {
+        let author = !t.albumArtist.isEmpty ? t.albumArtist : (!t.artist.isEmpty ? t.artist : "Unknown Author")
+        let book = !t.album.isEmpty ? t.album : (!t.title.isEmpty ? t.title : "Unknown Book")
+        let folder = nested ? "\(sanitize(author))/\(sanitize(book))" : sanitize("\(author) - \(book)", maxLength: 120)
+        return folder + "/" + fileName(for: t, ext: ext)
+    }
+
+    static func musicPath(for t: Track, ext: String) -> String {
         let folderArtist: String
         if t.compilation { folderArtist = "Compilations" }
         else if !t.albumArtist.isEmpty { folderArtist = t.albumArtist }

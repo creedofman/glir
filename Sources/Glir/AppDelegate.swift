@@ -95,6 +95,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         if env("GLIR_DEMO_LOOKUP") == "1" { lookupTour(base); return }
         if env("GLIR_DEMO_CD") != nil { cdTour(base); return }
+        if env("GLIR_DEMO_ALBUMS") != nil { albumsTour(base); return }
         later(1.2) { shot("1-importing.png") }
         var token: NSObjectProtocol?
         token = NotificationCenter.default.addObserver(forName: .importFinished, object: nil, queue: .main) { [weak self] _ in
@@ -156,6 +157,63 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func env(_ k: String) -> String? { ProcessInfo.processInfo.environment[k] }
+
+    /// Album views + audiobooks: GLIR_IMPORT=<music> GLIR_DEMO_ALBUMS=<books dir> [GLIR_DEMO_DEVICE=/Volumes/GLIRTEST]
+    private func albumsTour(_ base: URL) {
+        func later(_ s: Double, _ f: @escaping @MainActor () -> Void) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + s) { MainActor.assumeIsolated { f() } }
+        }
+        func shot(_ n: String) { snapshotWindow(to: base.appendingPathComponent(n)) }
+        let w = mainWindow!
+        var imports = 0
+        var token: NSObjectProtocol?
+        token = NotificationCenter.default.addObserver(forName: .importFinished, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated {
+                imports += 1
+                if imports == 1 {   // music done → books
+                    self.store.importURLs([URL(fileURLWithPath: self.env("GLIR_DEMO_ALBUMS")!)], kind: .audiobook)
+                    return
+                }
+                if let token { NotificationCenter.default.removeObserver(token) }
+                let books = self.store.tracks.filter(\.isAudiobook)
+                log("audiobooks imported: \(books.count): " + books.map { "\($0.relativePath) [\(Int($0.duration))s art=\($0.hasArtwork)]" }.joined(separator: "; "))
+                w.sourceList.select(.library)
+                w.setViewModeForDemo(1)
+                let ids = self.store.tracks.filter { $0.album == "Signal Fires" }.compactMap(\.id)
+                if !ids.isEmpty { self.player.play(queue: ids, startAt: 2) }
+                later(2.5) { shot("20-album-list.png"); w.setViewModeForDemo(2) }
+                later(4.5) { shot("21-grid.png"); w.sourceList.select(.audiobooks); w.setViewModeForDemo(1) }
+                later(6.5) { shot("22-audiobooks.png")
+                    // resume check: bookmark a book part, reload, play → should seek
+                    if let b = self.store.tracks.first(where: { $0.isAudiobook && $0.fileExtension == "m4b" }), let id = b.id {
+                        self.store.setBookmark(id, 600)
+                        self.player.play(queue: [id], startAt: 0)
+                        later(1.5) { log("resume: bookmark 600 → playing at \(Int(self.player.currentTime))s") }
+                    }
+                }
+                later(9) {
+                    w.setViewModeForDemo(0)
+                    guard let dev = self.env("GLIR_DEMO_DEVICE") else { log("demo done"); return }
+                    let url = URL(fileURLWithPath: dev, isDirectory: true)
+                    self.devices.rescan()
+                    do { try self.devices.setUp(url, name: "Test Y2", profile: .innioasisY2) } catch { log("setup failed \(error)") }
+                    self.devices.updateSettings(url) { $0.scope = .selected; $0.albums = ["Ezra Cole Trio — Late Set"]; $0.audiobookScope = .everything }
+                    w.sourceList.select(.device(url))
+                    later(1) { shot("23-device-audiobooks.png")
+                        var done: NSObjectProtocol?
+                        done = NotificationCenter.default.addObserver(forName: .syncFinished, object: nil, queue: .main) { _ in
+                            MainActor.assumeIsolated {
+                                if let done { NotificationCenter.default.removeObserver(done) }
+                                log("sync finished: \(self.devices.lastError ?? "ok")")
+                                later(1) { shot("24-device-synced.png"); log("demo done") }
+                            }
+                        }
+                        self.devices.sync(url)
+                    }
+                }
+            }
+        }
+    }
 
     /// Simulated disc: identify by Disc ID, snapshot, import, verify.
     private func cdTour(_ base: URL) {
@@ -322,6 +380,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             item("New Playlist from Selection", #selector(MainWindowController.newPlaylistFromSelection(_:)), "n", [.command, .shift], target: w),
             .separator(),
             item("Add to Library…", #selector(MainWindowController.addToLibrary(_:)), "o", target: w),
+            item("Add Audiobooks…", #selector(MainWindowController.addAudiobooks(_:)), "o", [.command, .shift], target: w),
             .separator(),
             item("Get Info", #selector(MainWindowController.getInfo(_:)), "i", target: w),
             item("Show in Finder", #selector(MainWindowController.showInFinder(_:)), "r", [.command, .shift], target: w),
@@ -340,6 +399,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .separator(),
             item("Find", #selector(MainWindowController.focusSearch(_:)), "f", target: w),
         ])
+        _ = submenu("View", [
+            item("as List", #selector(MainWindowController.setViewMode(_:)), "3", [.command, .option], target: w).tagged(0),
+            item("as Album List", #selector(MainWindowController.setViewMode(_:)), "4", [.command, .option], target: w).tagged(1),
+            item("as Grid", #selector(MainWindowController.setViewMode(_:)), "5", [.command, .option], target: w).tagged(2),
+        ])
+        let speed = NSMenuItem(title: "Audiobook Speed", action: nil, keyEquivalent: "")
+        speed.submenu = NSMenu(title: "Audiobook Speed")
+        for r in MainWindowController.speeds {
+            speed.submenu!.addItem(item(MainWindowController.speedLabel(r), #selector(MainWindowController.setSpeed(_:)), target: w)
+                .tagged(Int((r * 100).rounded())))
+        }
         _ = submenu("Controls", [
             item("Play/Pause", #selector(MainWindowController.playPause(_:)), "p", target: w),
             item("Next Song", #selector(MainWindowController.nextTrack(_:)), arrowRight, target: w),
@@ -347,6 +417,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .separator(),
             item("Shuffle", #selector(MainWindowController.toggleShuffle(_:)), "s", [.command, .option], target: w),
             item("Repeat (Off / All / One)", #selector(MainWindowController.cycleRepeat(_:)), "r", [.command, .option], target: w),
+            speed,
             .separator(),
             item("Volume Up", #selector(MainWindowController.volumeUp(_:)), arrowUp, target: w),
             item("Volume Down", #selector(MainWindowController.volumeDown(_:)), arrowDown, target: w),
@@ -369,4 +440,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
 func log(_ s: String) {
     FileHandle.standardError.write(Data("[Glir] \(s)\n".utf8))
+}
+
+extension NSMenuItem {
+    func tagged(_ t: Int) -> NSMenuItem { tag = t; return self }
 }

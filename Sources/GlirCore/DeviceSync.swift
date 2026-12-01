@@ -14,10 +14,26 @@ public struct DeviceProfile: Codable, Equatable {
     public var playlistFolder: String
     /// Embedded cover art is shrunk to at most this many pixels on a side (baseline JPEG).
     public var artworkMaxPixels: Int
+    /// Folder the player treats as audiobooks (resume, bookmarks, speed). Innioasis: "Audiobooks",
+    /// capital A — anything outside it is treated as music.
+    public var audiobookFolder: String = "Audiobooks"
 
     public static let innioasisY2 = DeviceProfile(
         id: "innioasis-y2", displayName: "Innioasis Y2",
-        musicFolder: "Music", playlistFolder: "Music", artworkMaxPixels: 500)
+        musicFolder: "Music", playlistFolder: "Music", artworkMaxPixels: 500, audiobookFolder: "Audiobooks")
+
+    /// Device path for a track. Music: `Music/Artist/Album/NN Title.mp3`.
+    /// Audiobooks: `Audiobooks/Author/Book/NN Chapter.ext` (or `Author - Book/` when not nested).
+    public func devicePath(for t: Track, nestedBooks: Bool = true) -> String {
+        if t.isAudiobook {
+            let ext = t.fileExtension.isEmpty ? "mp3" : t.fileExtension
+            return audiobookFolder + "/" + FileNaming.bookPath(for: t, ext: ext, nested: nestedBooks)
+        }
+        return musicFolder + "/" + FileNaming.relativePath(for: t)
+    }
+
+    /// Top-level folders Glir manages on the device.
+    public var managedFolders: [String] { [musicFolder, audiobookFolder] }
 
     public static let all: [DeviceProfile] = [.innioasisY2]
     public static func named(_ id: String) -> DeviceProfile { all.first { $0.id == id } ?? .innioasisY2 }
@@ -127,9 +143,37 @@ public struct DeviceSettings: Codable, Equatable {
     /// Songs dragged onto the device; synced regardless of scope.
     public var manualTrackIds: Set<Int64> = []
     public var lastSync: Date?
+    /// Audiobooks: all, selected books, or none.
+    public var audiobookScope: SyncScope = .everything
+    /// Selected books (album keys: author — book).
+    public var books: Set<String> = []
+    /// `Audiobooks/Author/Book/` (true) or `Audiobooks/Author - Book/` (false).
+    public var nestedBooks = true
     public init() {}
 
-    public static func albumKey(_ t: Track) -> String { t.effectiveAlbumArtist + " — " + t.album }
+    public static func albumKey(_ t: Track) -> String { GlirCore.albumKey(t) }
+
+    enum CodingKeys: String, CodingKey {
+        case autoSync, scope, onlyChecked, playlistIds, artists, albums, genres, manualTrackIds, lastSync
+        case audiobookScope, books, nestedBooks
+    }
+
+    /// Tolerant decoding so settings saved by older versions keep working.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        autoSync = try c.decodeIfPresent(Bool.self, forKey: .autoSync) ?? false
+        scope = try c.decodeIfPresent(SyncScope.self, forKey: .scope) ?? .everything
+        onlyChecked = try c.decodeIfPresent(Bool.self, forKey: .onlyChecked) ?? true
+        playlistIds = try c.decodeIfPresent(Set<Int64>.self, forKey: .playlistIds) ?? []
+        artists = try c.decodeIfPresent(Set<String>.self, forKey: .artists) ?? []
+        albums = try c.decodeIfPresent(Set<String>.self, forKey: .albums) ?? []
+        genres = try c.decodeIfPresent(Set<String>.self, forKey: .genres) ?? []
+        manualTrackIds = try c.decodeIfPresent(Set<Int64>.self, forKey: .manualTrackIds) ?? []
+        lastSync = try c.decodeIfPresent(Date.self, forKey: .lastSync)
+        audiobookScope = try c.decodeIfPresent(SyncScope.self, forKey: .audiobookScope) ?? .everything
+        books = try c.decodeIfPresent(Set<String>.self, forKey: .books) ?? []
+        nestedBooks = try c.decodeIfPresent(Bool.self, forKey: .nestedBooks) ?? true
+    }
 }
 
 /// What Glir has put on the device (`<volume>/.glir/manifest.json`).
@@ -220,7 +264,7 @@ public enum SyncPlanner {
     /// Which library tracks belong on the device, and which playlists to write.
     public static func selection(library: [Track], playlists: [(Playlist, [Int64])],
                                  settings s: DeviceSettings) -> ([Track], [PlaylistContent]) {
-        let music = library.filter { $0.mediaKind == "music" }
+        let music = library.filter { $0.mediaKind == MediaKind.music }
         let pool = s.onlyChecked ? music.filter(\.enabled) : music
         var chosen: [Track]
         var lists: [(Playlist, [Int64])]
@@ -239,8 +283,15 @@ public enum SyncPlanner {
             chosen = []
             lists = []
         }
+        // audiobooks
+        let books = library.filter(\.isAudiobook).filter { !s.onlyChecked || $0.enabled }
+        switch s.audiobookScope {
+        case .everything: chosen += books
+        case .selected: chosen += books.filter { s.books.contains(albumKey($0)) }
+        case .nothing: break
+        }
         var have = Set(chosen.compactMap(\.id))
-        for t in music where s.manualTrackIds.contains(t.id ?? -1) && !have.contains(t.id!) {
+        for t in library where s.manualTrackIds.contains(t.id ?? -1) && !have.contains(t.id!) {
             chosen.append(t); have.insert(t.id!)
         }
         let contents = lists.map { p in PlaylistContent(name: p.0.name, trackIds: p.1.filter { have.contains($0) }) }
@@ -248,7 +299,7 @@ public enum SyncPlanner {
     }
 
     public static func plan(desired: [Track], playlists: [PlaylistContent], manifest: SyncManifest,
-                            profile: DeviceProfile, volume root: URL) -> SyncPlan {
+                            profile: DeviceProfile, volume root: URL, nestedBooks: Bool = true) -> SyncPlan {
         let fm = FileManager.default
         var plan = SyncPlan()
         plan.desired = desired
@@ -266,7 +317,7 @@ public enum SyncPlanner {
         var needsCopy: [Track] = []
         for t in ordered {
             guard let id = t.id else { continue }
-            let want = profile.musicFolder + "/" + FileNaming.relativePath(for: t)
+            let want = profile.devicePath(for: t, nestedBooks: nestedBooks)
             if let e = manifest.tracks[String(id)],
                sameBase(e.path, want),
                e.sourceSize == t.fileSize,
@@ -281,7 +332,7 @@ public enum SyncPlanner {
         }
         for t in needsCopy {
             let id = t.id!
-            let base = profile.musicFolder + "/" + FileNaming.relativePath(for: t)
+            let base = profile.devicePath(for: t, nestedBooks: nestedBooks)
             let path = FileNaming.unique(base) { candidate in
                 let l = candidate.lowercased()
                 // taken in this plan, or an existing file Glir didn't put there (never overwrite those)
@@ -351,7 +402,7 @@ public final class SyncEngine: @unchecked Sendable {
         }
         DeviceIdentity.migrateLegacyFolder(volume: root)
         try DeviceMarkers.ensure(volume: root)
-        removeStaleTempFiles(in: root.appendingPathComponent(profile.musicFolder))
+        for folder in profile.managedFolders { removeStaleTempFiles(in: root.appendingPathComponent(folder)) }
         let total = plan.deletions.count + plan.copies.count + 1
         var done = 0
 
@@ -362,7 +413,8 @@ public final class SyncEngine: @unchecked Sendable {
             progress(SyncProgress(done: done, total: total, current: "Removing " + (path as NSString).lastPathComponent))
             let u = root.appendingPathComponent(path)
             try? fm.removeItem(at: u)
-            pruneEmptyFolders(from: u.deletingLastPathComponent(), stopAt: root.appendingPathComponent(profile.musicFolder))
+            let top = path.split(separator: "/").first.map(String.init) ?? profile.musicFolder
+            pruneEmptyFolders(from: u.deletingLastPathComponent(), stopAt: root.appendingPathComponent(top))
             done += 1
         }
         try manifest.write(volume: root)
@@ -374,18 +426,27 @@ public final class SyncEngine: @unchecked Sendable {
             let src = mediaRoot.appendingPathComponent(c.track.relativePath)
             let dest = root.appendingPathComponent(c.path)
             try fm.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
-            let data = try Data(contentsOf: src)
-            let art = ID3Reader.read(url: src)?.artwork.flatMap { ArtworkResizer.deviceJPEG($0, maxPixels: profile.artworkMaxPixels) }
-            var out = ID3Writer.build(c.track.makeTag(artwork: art), padding: 256)
-            out.append(ID3Writer.stripTags(data))
             let tmp = dest.deletingLastPathComponent().appendingPathComponent(".glir-" + UUID().uuidString + ".tmp")
-            try out.write(to: tmp)
+            var written: Int64
+            if src.pathExtension.lowercased() == "mp3" {
+                // re-tag for the device: library metadata, small baseline art, ID3v2.3
+                let data = try Data(contentsOf: src)
+                let art = ID3Reader.read(url: src)?.artwork.flatMap { ArtworkResizer.deviceJPEG($0, maxPixels: profile.artworkMaxPixels) }
+                var out = ID3Writer.build(c.track.makeTag(artwork: art), padding: 256)
+                out.append(ID3Writer.stripTags(data))
+                try out.write(to: tmp)
+                written = Int64(out.count)
+            } else {
+                // M4B/M4A audiobooks are copied untouched (chapters intact)
+                try fm.copyItem(at: src, to: tmp)
+                written = (try? fm.attributesOfItem(atPath: tmp.path)[.size] as? NSNumber)?.int64Value ?? c.track.fileSize
+            }
             AppleDouble.remove(for: tmp)
             if fm.fileExists(atPath: dest.path) { try fm.removeItem(at: dest) }
             try fm.moveItem(at: tmp, to: dest)
             AppleDouble.remove(for: dest)
             manifest.tracks[String(c.track.id!)] = .init(path: c.path, sourceSize: c.track.fileSize,
-                                                          sourceModified: c.track.dateModified, deviceSize: Int64(out.count))
+                                                          sourceModified: c.track.dateModified, deviceSize: written)
             done += 1
             if i % 20 == 19 { try manifest.write(volume: root) }
         }

@@ -17,6 +17,7 @@ final class InfoWindowController: NSWindowController, NSTextFieldDelegate, NSCom
     private let headerSub = NSTextField(labelWithString: "")
     private var fields: [String: NSTextField] = [:]
     private let genre = NSComboBox()
+    private let kind = NSPopUpButton()
     private let compilation = NSButton(checkboxWithTitle: "Part of a compilation", target: nil, action: nil)
     private let checked = NSButton(checkboxWithTitle: "Checked (plays and syncs)", target: nil, action: nil)
     private let rating = NSLevelIndicator()
@@ -86,6 +87,10 @@ final class InfoWindowController: NSWindowController, NSTextFieldDelegate, NSCom
         rating.target = self
         rating.action = #selector(ratingChanged)
 
+        kind.addItems(withTitles: ["Music", "Audiobook"])
+        kind.font = .systemFont(ofSize: 12)
+        kind.target = self
+        kind.action = #selector(kindChanged)
         let trackRow = NSStackView(views: [num("trackNumber"), of(), num("trackCount")])
         let discRow = NSStackView(views: [num("discNumber"), of(), num("discCount")])
         let grid = NSGridView(views: [
@@ -99,6 +104,7 @@ final class InfoWindowController: NSWindowController, NSTextFieldDelegate, NSCom
             [label("Track"), trackRow],
             [label("Disc"), discRow],
             [label("Comment"), field("comment")],
+            [label("Kind"), kind],
             [label("My Rating"), rating],
             [NSGridCell.emptyContentView, compilation],
             [NSGridCell.emptyContentView, checked],
@@ -221,10 +227,16 @@ final class InfoWindowController: NSWindowController, NSTextFieldDelegate, NSCom
         checked.allowsMixedState = true
         checked.state = common(\.enabled).map { $0 ? .on : .off } ?? .mixed
         rating.doubleValue = Double((common(\.rating) ?? 0) / 20)
+        if kind.itemTitles.count == 3 { kind.removeItem(at: 2) }
+        switch common(\.mediaKind) {
+        case MediaKind.audiobook?: kind.selectItem(at: 1)
+        case MediaKind.music?: kind.selectItem(at: 0)
+        default: kind.addItem(withTitle: "Mixed"); kind.selectItem(at: 2)
+        }
 
         // artwork: show the first file's art; for several songs only if they're all one album
         let sameAlbum = common(\.album) != nil
-        artwork.data = (isMulti && !sameAlbum) ? nil : ID3Reader.read(url: store.url(for: list[0]))?.artwork
+        artwork.data = (isMulti && !sameAlbum) ? nil : ArtworkReader.artwork(store.url(for: list[0]))
         if isMulti && !sameAlbum { artNote.stringValue = "Mixed — adding art applies it to all \(list.count) songs" }
 
         if isMulti {
@@ -277,6 +289,7 @@ final class InfoWindowController: NSWindowController, NSTextFieldDelegate, NSCom
         }
     }
     @objc private func removeArtwork() { artwork.setFromUser(nil) }
+    @objc private func kindChanged() { if kind.indexOfSelectedItem < 2 { dirty.insert("kind") } }
 
     private func buildEdit() -> TrackEdit {
         var e = TrackEdit()
@@ -296,6 +309,7 @@ final class InfoWindowController: NSWindowController, NSTextFieldDelegate, NSCom
         e.composer = text("composer")
         e.comment = text("comment")
         if dirty.contains("genre") { e.genre = genre.stringValue.trimmingCharacters(in: .whitespaces) }
+        if dirty.contains("kind") { e.mediaKind = kind.indexOfSelectedItem == 1 ? MediaKind.audiobook : MediaKind.music }
         e.year = number("year")
         e.trackNumber = number("trackNumber")
         e.trackCount = number("trackCount")

@@ -3,6 +3,7 @@ import GlirCore
 
 enum Source: Equatable {
     case library
+    case audiobooks
     case playlist(Int64)
     case device(URL)
     case cd(URL)
@@ -13,7 +14,7 @@ extension NSPasteboard.PasteboardType {
 }
 
 final class SourceNode: NSObject {
-    enum Kind: Equatable { case header, library, playlist(Int64), device(URL), cd(URL) }
+    enum Kind: Equatable { case header, library, audiobooks, playlist(Int64), device(URL), cd(URL) }
     let kind: Kind
     var title: String
     var children: [SourceNode] = []
@@ -46,6 +47,7 @@ final class SourceListController: NSViewController, NSOutlineViewDataSource, NSO
     let outline = NSOutlineView()
     private let libraryHeader = SourceNode(.header, "LIBRARY")
     private let musicNode = SourceNode(.library, "Music")
+    private let audiobooksNode = SourceNode(.audiobooks, "Audiobooks")
     private let playlistsHeader = SourceNode(.header, "PLAYLISTS")
     private let devicesHeader = SourceNode(.header, "DEVICES")
     private var roots: [SourceNode] {
@@ -58,7 +60,7 @@ final class SourceListController: NSViewController, NSOutlineViewDataSource, NSO
         self.devices = devices
         self.cds = cds
         super.init(nibName: nil, bundle: nil)
-        libraryHeader.children = [musicNode]
+        libraryHeader.children = [musicNode, audiobooksNode]
     }
     required init?(coder: NSCoder) { fatalError() }
 
@@ -82,7 +84,7 @@ final class SourceListController: NSViewController, NSOutlineViewDataSource, NSO
         outline.dataSource = self
         outline.delegate = self
         outline.floatsGroupRows = false
-        outline.registerForDraggedTypes([.trackID, .fileURL])
+        outline.registerForDraggedTypes([.trackID, .trackIDList, .fileURL])
         outline.setDraggingSourceOperationMask(.copy, forLocal: false)
         let menu = NSMenu()
         menu.delegate = self
@@ -141,6 +143,7 @@ final class SourceListController: NSViewController, NSOutlineViewDataSource, NSO
         let node: SourceNode? = {
             switch s {
             case .library: return musicNode
+            case .audiobooks: return audiobooksNode
             case .playlist(let id): return playlistsHeader.children.first { $0.kind == .playlist(id) }
             case .device(let url): return devicesHeader.children.first { $0.kind == .device(url) }
             case .cd(let url): return devicesHeader.children.first { $0.kind == .cd(url) }
@@ -198,6 +201,7 @@ final class SourceListController: NSViewController, NSOutlineViewDataSource, NSO
         var symbol = node.kind == .library ? "music.note" : "music.note.list"
         if case .device = node.kind { symbol = NSImage(systemSymbolName: "ipod", accessibilityDescription: nil) != nil ? "ipod" : "externaldrive.fill" }
         if case .cd = node.kind { symbol = "opticaldisc" }
+        if node.kind == .audiobooks { symbol = "book.closed" }
         let iv = NSImageView(image: NSImage(systemSymbolName: symbol, accessibilityDescription: nil) ?? NSImage())
         iv.translatesAutoresizingMaskIntoConstraints = false
         iv.contentTintColor = node.kind == .library ? Theme.selection : NSColor(white: 0.35, alpha: 1)
@@ -249,6 +253,7 @@ final class SourceListController: NSViewController, NSOutlineViewDataSource, NSO
         guard let node = outline.item(atRow: outline.selectedRow) as? SourceNode else { return }
         switch node.kind {
         case .library: selected = .library
+        case .audiobooks: selected = .audiobooks
         case .playlist(let id): selected = .playlist(id)
         case .device(let url): selected = .device(url)
         case .cd(let url): selected = .cd(url)
@@ -360,8 +365,12 @@ final class SourceListController: NSViewController, NSOutlineViewDataSource, NSO
     func outlineView(_ o: NSOutlineView, validateDrop info: NSDraggingInfo, proposedItem item: Any?,
                      proposedChildIndex index: Int) -> NSDragOperation {
         guard let node = item as? SourceNode else { return [] }
-        let hasTracks = info.draggingPasteboard.types?.contains(.trackID) ?? false
+        let types = info.draggingPasteboard.types ?? []
+        let hasTracks = types.contains(.trackID) || types.contains(.trackIDList)
         switch node.kind {
+        case .audiobooks:   // files → import as audiobooks; songs → mark them as audiobooks
+            o.setDropItem(node, dropChildIndex: NSOutlineViewDropOnItemIndex)
+            return .copy
         case .playlist:
             o.setDropItem(node, dropChildIndex: NSOutlineViewDropOnItemIndex)
             return .copy
@@ -386,10 +395,18 @@ final class SourceListController: NSViewController, NSOutlineViewDataSource, NSO
     func outlineView(_ o: NSOutlineView, acceptDrop info: NSDraggingInfo, item: Any?, childIndex index: Int) -> Bool {
         guard let node = item as? SourceNode else { return false }
         let pb = info.draggingPasteboard
-        let ids = (pb.pasteboardItems ?? []).compactMap { $0.string(forType: .trackID).flatMap(Int64.init) }
+        let ids = droppedTrackIds(pb)
         let urls = ids.isEmpty ? (pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []) : []
         var target: Int64?
         switch node.kind {
+        case .audiobooks:
+            if !ids.isEmpty {
+                var e = TrackEdit(); e.mediaKind = MediaKind.audiobook
+                store.applyEdit(e, to: ids.compactMap { store.tracksById[$0] })
+                return true
+            }
+            if !urls.isEmpty { store.importURLs(urls, kind: .audiobook); return true }
+            return false
         case .playlist(let id): target = id
         case .header: target = store.createPlaylist(name: "untitled playlist")?.id
         case .library: break

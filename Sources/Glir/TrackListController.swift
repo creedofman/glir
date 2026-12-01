@@ -46,6 +46,8 @@ final class TrackListController: NSViewController, NSTableViewDataSource, NSTabl
     var onGetInfo: (() -> Void)?
     var onLookUp: (() -> Void)?
     var onIdentify: (() -> Void)?
+    /// Called after every reload with the filtered, sorted list (drives the album views).
+    var onDisplayedChange: (([Track]) -> Void)?
     var onGetArtwork: (() -> Void)?
 
     private(set) var displayed: [Track] = []
@@ -125,7 +127,7 @@ final class TrackListController: NSViewController, NSTableViewDataSource, NSTabl
         table.delegate = self
         table.target = self
         table.doubleAction = #selector(playClicked)
-        table.registerForDraggedTypes([.trackID, .fileURL])
+        table.registerForDraggedTypes([.trackID, .trackIDList, .fileURL])
         table.setDraggingSourceOperationMask(.copy, forLocal: false)
         table.setDraggingSourceOperationMask([.copy, .move], forLocal: true)
         table.onSpace = { [weak self] in self?.player.togglePlayPause() }
@@ -165,7 +167,8 @@ final class TrackListController: NSViewController, NSTableViewDataSource, NSTabl
         let selectedIds = keepSelection ? Set(selectedTracks().compactMap(\.id)) : []
         var list: [Track]
         switch source {
-        case .library: list = store.tracks.filter { $0.mediaKind == "music" }
+        case .library: list = store.tracks.filter { $0.mediaKind == MediaKind.music }
+        case .audiobooks: list = store.tracks.filter(\.isAudiobook)
         case .playlist(let id): list = store.tracks(inPlaylist: id)
         case .device, .cd: list = []
         }
@@ -194,6 +197,7 @@ final class TrackListController: NSViewController, NSTableViewDataSource, NSTabl
             table.selectRowIndexes(rows, byExtendingSelection: false)
         }
         updateStatus()
+        onDisplayedChange?(displayed)
     }
 
     static func sortName(_ s: String) -> String {
@@ -237,6 +241,8 @@ final class TrackListController: NSViewController, NSTableViewDataSource, NSTabl
         default: return .orderedSame
         }
     }
+
+    var displayedTracks: [Track] { displayed }
 
     func selectedTracks() -> [Track] {
         table.selectedRowIndexes.compactMap { displayed.indices.contains($0) ? displayed[$0] : nil }
@@ -404,7 +410,7 @@ final class TrackListController: NSViewController, NSTableViewDataSource, NSTabl
                 let idSet = Set(ids)
                 store.setTracks(remaining.filter { !idSet.contains($0) }, inPlaylist: pid)
             }
-        case .library:
+        case .library, .audiobooks:
             let a = NSAlert()
             a.messageText = ids.count == 1 ? "Remove “\(displayed[rows.first!].title)” from your library?"
                                            : "Remove \(ids.count) songs from your library?"
@@ -439,6 +445,12 @@ final class TrackListController: NSViewController, NSTableViewDataSource, NSTabl
     @objc private func setRating(_ item: NSMenuItem) {
         var e = TrackEdit()
         e.rating = item.tag * 20
+        store.applyEdit(e, to: targetRows().compactMap { displayed.indices.contains($0) ? displayed[$0] : nil })
+    }
+
+    @objc private func toggleKind(_ item: NSMenuItem) {
+        guard let kind = item.representedObject as? String else { return }
+        var e = TrackEdit(); e.mediaKind = kind
         store.applyEdit(e, to: targetRows().compactMap { displayed.indices.contains($0) ? displayed[$0] : nil })
     }
 
@@ -487,6 +499,11 @@ final class TrackListController: NSViewController, NSTableViewDataSource, NSTabl
         }
         rating.submenu = rs
         menu.addItem(rating)
+        let targets = targetRows().compactMap { displayed.indices.contains($0) ? displayed[$0] : nil }
+        let allBooks = !targets.isEmpty && targets.allSatisfy(\.isAudiobook)
+        let kind = menu.addItem(withTitle: allBooks ? "Mark as Music" : "Mark as Audiobook", action: #selector(toggleKind(_:)), keyEquivalent: "")
+        kind.target = self
+        kind.representedObject = allBooks ? MediaKind.music : MediaKind.audiobook
         menu.addItem(.separator())
         menu.addItem(withTitle: "Show in Finder", action: #selector(showInFinder), keyEquivalent: "").target = self
         menu.addItem(.separator())
@@ -507,7 +524,8 @@ final class TrackListController: NSViewController, NSTableViewDataSource, NSTabl
     func tableView(_ tableView: NSTableView, validateDrop info: NSDraggingInfo, proposedRow row: Int,
                    proposedDropOperation op: NSTableView.DropOperation) -> NSDragOperation {
         let fromSelf = (info.draggingSource as? NSTableView) === table
-        let hasTracks = info.draggingPasteboard.types?.contains(.trackID) ?? false
+        let types = info.draggingPasteboard.types ?? []
+        let hasTracks = types.contains(.trackID) || types.contains(.trackIDList)
         if fromSelf {
             // reorder: only in an unsorted, unfiltered playlist
             guard isPlaylist, table.sortDescriptors.isEmpty, searchText.isEmpty else { return [] }
@@ -522,7 +540,7 @@ final class TrackListController: NSViewController, NSTableViewDataSource, NSTabl
     func tableView(_ tableView: NSTableView, acceptDrop info: NSDraggingInfo, row: Int,
                    dropOperation: NSTableView.DropOperation) -> Bool {
         let pb = info.draggingPasteboard
-        let ids = (pb.pasteboardItems ?? []).compactMap { $0.string(forType: .trackID).flatMap(Int64.init) }
+        let ids = droppedTrackIds(pb)
         let fromSelf = (info.draggingSource as? NSTableView) === table
         if fromSelf, case .playlist(let pid) = source {
             let moving = table.selectedRowIndexes
@@ -537,7 +555,11 @@ final class TrackListController: NSViewController, NSTableViewDataSource, NSTabl
         if !ids.isEmpty, case .playlist(let pid) = source { store.add(ids, toPlaylist: pid); return true }
         let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
         guard !urls.isEmpty else { return false }
-        if case .playlist(let pid) = source { store.importURLs(urls, addTo: pid) } else { store.importURLs(urls) }
+        switch source {
+        case .playlist(let pid): store.importURLs(urls, addTo: pid)
+        case .audiobooks: store.importURLs(urls, kind: .audiobook)
+        default: store.importURLs(urls)
+        }
         return true
     }
 }

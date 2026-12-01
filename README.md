@@ -10,6 +10,8 @@
 
 ## Features
 - **Library:** brushed-metal window with a green "now playing" display and a sortable, striped track list. Includes search, ratings, play counts, checkboxes, and playlists you can reorder by dragging.
+- **Views (⌥⌘3 / ⌥⌘4 / ⌥⌘5):** a song list, an iTunes-style *Album List* (each album is a section with its cover beside its songs), or a *Grid* of covers. All three follow search and the selected playlist; covers are cached as thumbnails in `~/Music/Glir/Artwork Cache`.
+- **Audiobooks:** a separate *Audiobooks* library. Add them with File ▸ Add Audiobooks…, by dropping files on *Audiobooks*, or with *Mark as Audiobook*. M4B/M4A files are kept as they are (chapters intact); `.m4b` files and anything tagged *Audiobook* / *Spoken Word* are detected automatically. Playback remembers your place, and Controls ▸ Audiobook Speed sets 0.75×–2×.
 - **Import:** drag in files or folders. Anything that isn't an MP3 (FLAC, AAC/M4A, WAV, AIFF, OGG, …) is converted with LAME (V0 by default). Files are copied into `~/Music/Glir/Media/Artist/Album/NN Title.mp3`.
 - **Get Info (⌘I):** edit one song or many at once (fields that differ show as "Mixed"). Tags are written into the file as ID3v2.3, the file is renamed to match, and other tag data (lyrics, ReplayGain, sort orders, …) is preserved.
 - **Look Up Online (⌘L):** finds the album on MusicBrainz and shows the changes before applying them. Matching uses track numbers, song lengths and fuzzy titles, so rips named "Track 01" still match.
@@ -18,12 +20,15 @@
 - **CD ripping:** identifies the disc by its MusicBrainz Disc ID, lets you choose an edition, shows editable names and the cover, then imports. A CD can be shown, offered for import, or imported automatically when inserted.
 - **Device sync:**
   - Automatic or manual; the whole library, selected playlists/artists/albums/genres, or nothing.
+  - Audiobooks separately: all, selected books, or none.
   - Drag songs onto the device; capacity bar; safe eject; rename the device.
   - Glir only ever changes files it put on the device itself.
   - It strips macOS's hidden `._` files and won't silently overwrite a device that another library synced.
 
 | | |
 |---|---|
+| ![Album List view](docs/screenshots/album-list.png) | ![Grid view](docs/screenshots/grid.png) |
+| ![Audiobooks](docs/screenshots/audiobooks.png) | ![Device sync with audiobooks](docs/screenshots/device-audiobooks.png) |
 | ![Look Up Online](docs/screenshots/lookup.png) | ![Device sync](docs/screenshots/device.png) |
 | ![Get Info](docs/screenshots/info.png) | ![CD import](docs/screenshots/cd.png) |
 
@@ -47,6 +52,7 @@ The build is ad-hoc signed for running on your own Mac.
 | What | Where |
 |---|---|
 | Music files | `~/Music/Glir/Media/` |
+| Audiobooks | `~/Music/Glir/Media/Audiobooks/Author/Book/` |
 | Library database | `~/Music/Glir/Glir Library.sqlite` |
 | Per-device sync settings | `~/Music/Glir/Devices/<device-id>.json` |
 | On each device | `/.glir/device.json` (identity), `/.glir/manifest.json` (every file Glir put there), `/.metadata_never_index` |
@@ -56,6 +62,7 @@ Glir was briefly called *Crate*. On first launch it moves `~/Music/Crate` to `~/
 
 ## Innioasis Y2 profile
 `Music/<Artist>/<Album>/NN Title.mp3`, ID3v2.3 tags, embedded art shrunk to a 500 px baseline JPEG, and playlists at `Music/<Name>.m3u` (extended M3U with paths relative to `Music/`).
+Audiobooks go to `Audiobooks/<Author>/<Book>/NN Part.ext` (or `Audiobooks/<Author> - <Book>/`, chosen on the device page). Per [Innioasis's audiobook guide](https://www.innioasis.com/a/docs/y2/audiobook-app), the Y2's Audiobook app only treats files inside a top-level folder named exactly `Audiobooks` as books (resume and speed work only there). It doesn't play DRM-protected M4B/AAX, so Glir copies M4B/M4A untouched and re-tags MP3s like music.
 To support another player, add a `DeviceProfile` in `Sources/GlirCore/DeviceSync.swift`.
 `scripts/y2-testkit.sh` writes a test set (art sizes, tag versions, sorting, playlist path styles) for checking a new player.
 
@@ -70,13 +77,13 @@ To support another player, add a `DeviceProfile` in `Sources/GlirCore/DeviceSync
 
 ### Development harness
 `GLIR_LIBRARY_ROOT=/tmp/x` runs against a throwaway library. In that mode real devices are ignored, except one named with `GLIR_DEMO_DEVICE`.
-Other hooks: `GLIR_IMPORT`, `GLIR_PLAY`, `GLIR_SNAPSHOT`, `GLIR_DEMO_DIR`, `GLIR_DEMO_CD` (use with `scripts/make-fake-cd.sh`), `GLIR_DEMO_LOOKUP`, `GLIR_DEMO_INFO`.
+Other hooks: `GLIR_IMPORT`, `GLIR_PLAY`, `GLIR_SNAPSHOT`, `GLIR_DEMO_DIR`, `GLIR_DEMO_CD` (use with `scripts/make-fake-cd.sh`), `GLIR_DEMO_LOOKUP`, `GLIR_DEMO_INFO`, `GLIR_DEMO_ALBUMS` (album views + audiobooks; use with `scripts/make-demo-audiobooks.sh`).
 
 ## Roadmap
-- Phase 2: audiobooks (M4B chapters, resume position, speed)
+- Audiobooks: chapter list and chapter skipping inside M4B files
 - Gapless playback; smart playlists; M3U import/export
 - Verified CD rips (AccurateRip)
-- Album grid / Cover Flow-style browser, mini player
+- Mini player
 
 ## License
 MIT. See [`LICENSE`](LICENSE). Third-party components, data and services are listed in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).

@@ -30,11 +30,16 @@ public struct Track: Codable, Hashable, FetchableRecord, MutablePersistableRecor
     public var dateAdded: Date = Date()
     public var dateModified: Date = Date()
     public var enabled: Bool = true      // the classic iTunes checkbox
-    public var mediaKind: String = "music"   // phase 2: "audiobook"
+    public var mediaKind: String = "music"   // "music" or "audiobook"
+    /// Audiobooks: where playback stopped (seconds), for resume.
+    public var bookmark: Double = 0
 
     public init(relativePath: String) { self.relativePath = relativePath }
 
     public mutating func didInsert(_ inserted: InsertionSuccess) { id = inserted.rowID }
+
+    public var isAudiobook: Bool { mediaKind == MediaKind.audiobook }
+    public var fileExtension: String { (relativePath as NSString).pathExtension.lowercased() }
 
     /// Artist shown/sorted for album grouping: album artist, else artist.
     public var effectiveAlbumArtist: String {
@@ -70,6 +75,14 @@ public struct Track: Codable, Hashable, FetchableRecord, MutablePersistableRecor
         return t
     }
 }
+
+public enum MediaKind {
+    public static let music = "music"
+    public static let audiobook = "audiobook"
+}
+
+/// Album grouping key (album artist + album), shared by the album views and audiobook sync.
+public func albumKey(_ t: Track) -> String { t.effectiveAlbumArtist + " — " + t.album }
 
 public struct Playlist: Codable, Hashable, FetchableRecord, MutablePersistableRecord {
     public static let databaseTableName = "playlist"

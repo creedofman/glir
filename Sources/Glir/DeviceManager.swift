@@ -147,7 +147,8 @@ final class DeviceManager: NSObject {
 
     func plan(for d: DeviceInfo) -> SyncPlan {
         let (desired, lists) = selection(for: d)
-        return SyncPlanner.plan(desired: desired, playlists: lists, manifest: d.manifest, profile: d.profile, volume: d.volume)
+        return SyncPlanner.plan(desired: desired, playlists: lists, manifest: d.manifest, profile: d.profile,
+                                volume: d.volume, nestedBooks: d.settings.nestedBooks)
     }
 
     /// Adds dragged songs to the device's manual list and syncs.
