@@ -81,10 +81,11 @@ final class TrackListController: NSViewController, NSTableViewDataSource, NSTabl
         .init(id: "year", title: "Year", width: 45, align: .right, sortable: true),
         .init(id: "rating", title: "My Rating", width: 75, align: .left, sortable: true),
         .init(id: "playCount", title: "Play Count", width: 70, align: .right, sortable: true),
+        .init(id: "skipCount", title: "Skips", width: 50, align: .right, sortable: true),
         .init(id: "bitrate", title: "Bit Rate", width: 70, align: .right, sortable: true),
         .init(id: "dateAdded", title: "Date Added", width: 120, align: .left, sortable: true),
     ]
-    static let hiddenByDefault: Set<String> = ["trackNumber", "bitrate", "dateAdded"]
+    static let hiddenByDefault: Set<String> = ["trackNumber", "bitrate", "dateAdded", "skipCount"]
 
     init(store: LibraryStore, player: PlayerController) {
         self.store = store
@@ -236,6 +237,7 @@ final class TrackListController: NSViewController, NSTableViewDataSource, NSTabl
         case "year": let r = cmp(a.year ?? 0, b.year ?? 0); return r != .orderedSame ? r : compare(a, b, key: "artist")
         case "rating": return cmp(a.rating, b.rating)
         case "playCount": return cmp(a.playCount, b.playCount)
+        case "skipCount": return cmp(a.skipCount, b.skipCount)
         case "bitrate": return cmp(a.bitrate, b.bitrate)
         case "dateAdded": return cmp(a.dateAdded, b.dateAdded)
         default: return .orderedSame
@@ -343,6 +345,7 @@ final class TrackListController: NSViewController, NSTableViewDataSource, NSTabl
         case "year": return t.year.map(String.init) ?? ""
         case "rating": return String(repeating: "★", count: t.rating / 20)
         case "playCount": return t.playCount > 0 ? "\(t.playCount)" : ""
+        case "skipCount": return t.skipCount > 0 ? "\(t.skipCount)" : ""
         case "bitrate": return t.bitrate > 0 ? "\(t.bitrate) kbps" : ""
         case "dateAdded": return dateFormatter.string(from: t.dateAdded)
         default: return ""
@@ -427,6 +430,9 @@ final class TrackListController: NSViewController, NSTableViewDataSource, NSTabl
         }
     }
 
+    @objc private func playNextClicked() { player.playNext(selectedTracks().compactMap(\.id)) }
+    @objc private func addToUpNextClicked() { player.addToUpNext(selectedTracks().compactMap(\.id)) }
+
     @objc func showInFinder() {
         let urls = targetRows().compactMap { displayed.indices.contains($0) ? store.url(for: displayed[$0]) : nil }
         NSWorkspace.shared.activateFileViewerSelecting(urls)
@@ -474,6 +480,8 @@ final class TrackListController: NSViewController, NSTableViewDataSource, NSTabl
         }
         guard !targetRows().isEmpty else { return }
         menu.addItem(withTitle: "Play", action: #selector(playClicked), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Play Next", action: #selector(playNextClicked), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Add to Up Next", action: #selector(addToUpNextClicked), keyEquivalent: "").target = self
         menu.addItem(.separator())
         menu.addItem(withTitle: "Get Info", action: #selector(getInfoClicked), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Look Up Online…", action: #selector(lookUpClicked), keyEquivalent: "").target = self

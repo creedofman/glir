@@ -65,10 +65,30 @@ final class LibraryStore {
         }
     }
 
+    /// Stores a Sound Check measurement quietly (no reload, no re-sync).
+    func setLoudness(_ id: Int64, _ l: Loudness) {
+        try? db.setLoudness(id: id, lufs: l.lufs, peak: l.peakDB)
+        if var t = tracksById[id] {
+            t.loudness = l.lufs; t.peak = l.peakDB
+            tracksById[id] = t
+            if let i = tracks.firstIndex(where: { $0.id == id }) { tracks[i] = t }
+        }
+    }
+
     func markPlayed(_ id: Int64) {
         try? db.markPlayed(id: id)
         if var t = tracksById[id] {
             t.playCount += 1; t.lastPlayed = Date()
+            tracksById[id] = t
+            if let i = tracks.firstIndex(where: { $0.id == id }) { tracks[i] = t }
+            NotificationCenter.default.post(name: .libraryChanged, object: self)
+        }
+    }
+
+    func markSkipped(_ id: Int64) {
+        try? db.markSkipped(id: id)
+        if var t = tracksById[id] {
+            t.skipCount += 1; t.lastSkipped = Date()
             tracksById[id] = t
             if let i = tracks.firstIndex(where: { $0.id == id }) { tracks[i] = t }
             NotificationCenter.default.post(name: .libraryChanged, object: self)

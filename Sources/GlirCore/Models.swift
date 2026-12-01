@@ -27,18 +27,32 @@ public struct Track: Codable, Hashable, FetchableRecord, MutablePersistableRecor
     public var rating: Int = 0           // 0–100, 20 per star (iTunes convention)
     public var playCount: Int = 0
     public var lastPlayed: Date?
+    public var skipCount: Int = 0
+    public var lastSkipped: Date?
     public var dateAdded: Date = Date()
     public var dateModified: Date = Date()
     public var enabled: Bool = true      // the classic iTunes checkbox
     public var mediaKind: String = "music"   // "music" or "audiobook"
     /// Audiobooks: where playback stopped (seconds), for resume.
     public var bookmark: Double = 0
+    /// Sound Check: integrated loudness (LUFS) and true peak (dBFS); nil until analysed.
+    public var loudness: Double?
+    public var peak: Double?
+    /// Per-song options (Get Info ▸ Options).
+    public var volumeAdjustment: Int = 0      // -100...+100 percent
+    public var startTime: Double?
+    public var stopTime: Double?
+    public var skipWhenShuffling: Bool = false
+    public var rememberPosition: Bool = false
+    public var eqPreset: String = ""
 
     public init(relativePath: String) { self.relativePath = relativePath }
 
     public mutating func didInsert(_ inserted: InsertionSuccess) { id = inserted.rowID }
 
     public var isAudiobook: Bool { mediaKind == MediaKind.audiobook }
+    /// Whether playback position is remembered (audiobooks always; music when asked).
+    public var remembersPosition: Bool { isAudiobook || rememberPosition }
     public var fileExtension: String { (relativePath as NSString).pathExtension.lowercased() }
 
     /// Artist shown/sorted for album grouping: album artist, else artist.

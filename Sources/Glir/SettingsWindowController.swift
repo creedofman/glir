@@ -8,10 +8,12 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
     private let cdAction = NSPopUpButton()
     private let eject = NSButton(checkboxWithTitle: "Eject the CD when importing finishes", target: nil, action: nil)
     private let keyField = NSTextField(string: "")
+    private let crossfade = NSPopUpButton()
+    private let soundCheck = NSButton(checkboxWithTitle: "Sound Check", target: nil, action: nil)
     private let toolStatus = NSTextField(wrappingLabelWithString: "")
 
     init() {
-        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 330),
+        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 470),
                          styleMask: [.titled, .closable], backing: .buffered, defer: false)
         w.title = "Glir Settings"
         w.appearance = NSAppearance(named: .aqua)
@@ -40,6 +42,11 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         cdAction.addItems(withTitles: ["Show the CD", "Ask to import it", "Import it automatically"])
         cdAction.target = self
         cdAction.action = #selector(save)
+        crossfade.addItems(withTitles: ["Off"] + (1...12).map { "\($0) second\($0 == 1 ? "" : "s")" })
+        crossfade.target = self
+        crossfade.action = #selector(save)
+        soundCheck.target = self
+        soundCheck.action = #selector(save)
         eject.target = self
         eject.action = #selector(save)
         keyField.placeholderString = "Paste your AcoustID application key"
@@ -60,11 +67,16 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
             [NSTextField(labelWithString: "AcoustID key:"), NSStackView(views: [keyField, getKey])],
             [NSGridCell.emptyContentView, note("AcoustID identifies songs from their audio. Register a free “application” at acoustid.org (sign in, then New Application) and paste its API key here.")],
             [NSGridCell.emptyContentView, toolStatus],
+            [heading("Playback"), NSGridCell.emptyContentView],
+            [NSTextField(labelWithString: "Crossfade songs:"), crossfade],
+            [NSGridCell.emptyContentView, note("Not used between songs of the same album that play gapless, or for audiobooks.")],
+            [NSGridCell.emptyContentView, soundCheck],
+            [NSGridCell.emptyContentView, note("Plays songs at a similar volume. Glir measures each song's loudness when it is added, and in the background for songs added earlier.")],
         ])
         grid.rowSpacing = 8
         grid.column(at: 0).xPlacement = .trailing
-        for r in [0, 3, 6] { grid.row(at: r).topPadding = r == 0 ? 0 : 10; grid.cell(atColumnIndex: 0, rowIndex: r).xPlacement = .leading }
-        for r in [2, 8] { grid.cell(atColumnIndex: 1, rowIndex: r).contentView?.widthAnchor.constraint(equalToConstant: 360).isActive = true }
+        for r in [0, 3, 6, 10] { grid.row(at: r).topPadding = r == 0 ? 0 : 10; grid.cell(atColumnIndex: 0, rowIndex: r).xPlacement = .leading }
+        for r in [2, 8, 12, 14] { grid.cell(atColumnIndex: 1, rowIndex: r).contentView?.widthAnchor.constraint(equalToConstant: 360).isActive = true }
         grid.translatesAutoresizingMaskIntoConstraints = false
         let root = NSView()
         root.addSubview(grid)
@@ -83,6 +95,8 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         cdAction.selectItem(at: Prefs.CDAction.allCases.firstIndex(of: Prefs.cdAction) ?? 1)
         eject.state = Prefs.ejectAfterImport ? .on : .off
         keyField.stringValue = Prefs.acoustIDKey
+        crossfade.selectItem(at: Prefs.crossfadeSeconds)
+        soundCheck.state = Prefs.soundCheck ? .on : .off
         let fp = Fingerprinter.fpcalc
         toolStatus.stringValue = fp == nil ? "⚠️ fpcalc (Chromaprint) not found — identifying by sound is unavailable."
                                            : "✓ fpcalc found (\(fp!.path.contains(".app/") ? "bundled with Glir" : fp!.path))."
@@ -100,6 +114,11 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         Prefs.cdAction = Prefs.CDAction.allCases[max(0, cdAction.indexOfSelectedItem)]
         Prefs.ejectAfterImport = eject.state == .on
         Prefs.acoustIDKey = keyField.stringValue
+        Prefs.crossfadeSeconds = max(0, crossfade.indexOfSelectedItem)
+        if Prefs.soundCheck != (soundCheck.state == .on) {
+            Prefs.soundCheck = soundCheck.state == .on
+            NotificationCenter.default.post(name: .soundSettingsChanged, object: nil)
+        }
     }
 
     func controlTextDidChange(_ obj: Notification) { save() }

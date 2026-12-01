@@ -21,6 +21,11 @@ final class InfoWindowController: NSWindowController, NSTextFieldDelegate, NSCom
     private let compilation = NSButton(checkboxWithTitle: "Part of a compilation", target: nil, action: nil)
     private let checked = NSButton(checkboxWithTitle: "Checked (plays and syncs)", target: nil, action: nil)
     private let rating = NSLevelIndicator()
+    private let volumeSlider = NSSlider(value: 0, minValue: -100, maxValue: 100, target: nil, action: nil)
+    private let volumeLabel = NSTextField(labelWithString: "0%")
+    private let eqPopup = NSPopUpButton()
+    private let skipShuffle = NSButton(checkboxWithTitle: "Skip when shuffling", target: nil, action: nil)
+    private let remember = NSButton(checkboxWithTitle: "Remember playback position", target: nil, action: nil)
     private let artwork = ArtworkWell()
     private let artNote = NSTextField(labelWithString: "")
     private let summary = NSTextField(wrappingLabelWithString: "")
@@ -29,7 +34,7 @@ final class InfoWindowController: NSWindowController, NSTextFieldDelegate, NSCom
 
     init(store: LibraryStore) {
         self.store = store
-        let w = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 720, height: 470),
+        let w = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 720, height: 620),
                         styleMask: [.titled, .closable, .utilityWindow], backing: .buffered, defer: false)
         w.isFloatingPanel = false
         w.hidesOnDeactivate = false
@@ -91,6 +96,24 @@ final class InfoWindowController: NSWindowController, NSTextFieldDelegate, NSCom
         kind.font = .systemFont(ofSize: 12)
         kind.target = self
         kind.action = #selector(kindChanged)
+        volumeSlider.target = self
+        volumeSlider.action = #selector(volumeMoved)
+        volumeSlider.controlSize = .small
+        volumeSlider.numberOfTickMarks = 3
+        volumeSlider.widthAnchor.constraint(equalToConstant: 170).isActive = true
+        volumeLabel.font = .systemFont(ofSize: 11)
+        volumeLabel.widthAnchor.constraint(equalToConstant: 50).isActive = true
+        let volumeRow = NSStackView(views: [volumeSlider, volumeLabel])
+        eqPopup.addItems(withTitles: ["None"] + Equalizer.presetNames)
+        eqPopup.font = .systemFont(ofSize: 12)
+        eqPopup.target = self
+        eqPopup.action = #selector(eqChanged)
+        skipShuffle.target = self; skipShuffle.action = #selector(checkboxChanged(_:))
+        remember.target = self; remember.action = #selector(checkboxChanged(_:))
+        let timeRow = NSStackView(views: [field("start", width: 70), label("Stop Time"), field("stop", width: 70)])
+        timeRow.spacing = 8
+        let optionsHeader = NSTextField(labelWithString: "Options")
+        optionsHeader.font = .boldSystemFont(ofSize: 12)
         let trackRow = NSStackView(views: [num("trackNumber"), of(), num("trackCount")])
         let discRow = NSStackView(views: [num("discNumber"), of(), num("discCount")])
         let grid = NSGridView(views: [
@@ -108,6 +131,12 @@ final class InfoWindowController: NSWindowController, NSTextFieldDelegate, NSCom
             [label("My Rating"), rating],
             [NSGridCell.emptyContentView, compilation],
             [NSGridCell.emptyContentView, checked],
+            [NSGridCell.emptyContentView, optionsHeader],
+            [label("Volume Adjust"), volumeRow],
+            [label("Equalizer"), eqPopup],
+            [label("Start Time"), timeRow],
+            [NSGridCell.emptyContentView, skipShuffle],
+            [NSGridCell.emptyContentView, remember],
         ])
         grid.rowSpacing = 7
         grid.columnSpacing = 8
@@ -227,6 +256,20 @@ final class InfoWindowController: NSWindowController, NSTextFieldDelegate, NSCom
         checked.allowsMixedState = true
         checked.state = common(\.enabled).map { $0 ? .on : .off } ?? .mixed
         rating.doubleValue = Double((common(\.rating) ?? 0) / 20)
+        let vol = common(\.volumeAdjustment)
+        volumeSlider.doubleValue = Double(vol ?? 0)
+        volumeLabel.stringValue = vol.map { String(format: "%+d%%", $0) } ?? "Mixed"
+        if eqPopup.itemTitles.count > Equalizer.presets.count + 1 { eqPopup.removeItem(at: eqPopup.itemTitles.count - 1) }
+        if let e = common(\.eqPreset) { eqPopup.selectItem(withTitle: e.isEmpty ? "None" : e) } else { eqPopup.addItem(withTitle: "Mixed"); eqPopup.selectItem(withTitle: "Mixed") }
+        func optTime(_ v: Double??) -> String? { v.map { PlaybackOptions.formatTime($0) } }
+        set("start", optTime(common(\.startTime)))
+        set("stop", optTime(common(\.stopTime)))
+        fields["start"]!.placeholderString = common(\.startTime) == nil ? "Mixed" : "0:00"
+        fields["stop"]!.placeholderString = common(\.stopTime) == nil ? "Mixed" : "end"
+        skipShuffle.allowsMixedState = true
+        skipShuffle.state = common(\.skipWhenShuffling).map { $0 ? .on : .off } ?? .mixed
+        remember.allowsMixedState = true
+        remember.state = common(\.rememberPosition).map { $0 ? .on : .off } ?? .mixed
         if kind.itemTitles.count == 3 { kind.removeItem(at: 2) }
         switch common(\.mediaKind) {
         case MediaKind.audiobook?: kind.selectItem(at: 1)
@@ -274,8 +317,13 @@ final class InfoWindowController: NSWindowController, NSTextFieldDelegate, NSCom
     @objc private func checkboxChanged(_ b: NSButton) {
         b.allowsMixedState = false
         if b.state == .mixed { b.state = .on }
-        dirty.insert(b === compilation ? "compilation" : "enabled")
+        dirty.insert(b === compilation ? "compilation" : b === skipShuffle ? "skipShuffle" : b === remember ? "remember" : "enabled")
     }
+    @objc private func volumeMoved() {
+        volumeLabel.stringValue = String(format: "%+d%%", Int(volumeSlider.doubleValue.rounded()))
+        dirty.insert("volume")
+    }
+    @objc private func eqChanged() { if eqPopup.titleOfSelectedItem != "Mixed" { dirty.insert("eq") } }
     @objc private func ratingChanged() { dirty.insert("rating") }
 
     @objc private func chooseArtwork() {
@@ -317,6 +365,12 @@ final class InfoWindowController: NSWindowController, NSTextFieldDelegate, NSCom
         e.discCount = number("discCount")
         if dirty.contains("compilation") { e.compilation = compilation.state == .on }
         if dirty.contains("enabled") { e.enabled = checked.state == .on }
+        if dirty.contains("volume") { e.volumeAdjustment = Int(volumeSlider.doubleValue.rounded()) }
+        if dirty.contains("eq"), let t = eqPopup.titleOfSelectedItem { e.eqPreset = t == "None" ? "" : t }
+        if dirty.contains("start") { e.startTime = .some(PlaybackOptions.parseTime(fields["start"]!.stringValue)) }
+        if dirty.contains("stop") { e.stopTime = .some(PlaybackOptions.parseTime(fields["stop"]!.stringValue)) }
+        if dirty.contains("skipShuffle") { e.skipWhenShuffling = skipShuffle.state == .on }
+        if dirty.contains("remember") { e.rememberPosition = remember.state == .on }
         if dirty.contains("rating") { e.rating = Int(rating.doubleValue.rounded()) * 20 }
         e.artwork = artworkChange
         if isMulti { e.title = nil; e.trackNumber = nil }

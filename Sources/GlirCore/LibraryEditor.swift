@@ -20,6 +20,13 @@ public struct TrackEdit {
     public var compilation: Bool?
     public var rating: Int?
     public var enabled: Bool?
+    // Library-only playback options (never touch the file).
+    public var volumeAdjustment: Int?
+    public var startTime: Double??
+    public var stopTime: Double??
+    public var skipWhenShuffling: Bool?
+    public var rememberPosition: Bool?
+    public var eqPreset: String?
     /// "music" or "audiobook": moves the file between the Music and Audiobooks folders.
     public var mediaKind: String?
     public var artwork: ArtworkChange = .keep
@@ -33,7 +40,10 @@ public struct TrackEdit {
             || discCount != nil || compilation != nil || artwork != .keep || mediaKind != nil
     }
 
-    public var isEmpty: Bool { !touchesFile && rating == nil && enabled == nil }
+    public var isEmpty: Bool {
+        !touchesFile && rating == nil && enabled == nil && volumeAdjustment == nil && startTime == nil
+            && stopTime == nil && skipWhenShuffling == nil && rememberPosition == nil && eqPreset == nil
+    }
 
     func applied(to t: Track) -> Track {
         var t = t
@@ -53,6 +63,12 @@ public struct TrackEdit {
         if let v = rating { t.rating = v }
         if let v = enabled { t.enabled = v }
         if let v = mediaKind { t.mediaKind = v }
+        if let v = volumeAdjustment { t.volumeAdjustment = max(-100, min(100, v)) }
+        if let v = startTime { t.startTime = v }
+        if let v = stopTime { t.stopTime = v }
+        if let v = skipWhenShuffling { t.skipWhenShuffling = v }
+        if let v = rememberPosition { t.rememberPosition = v }
+        if let v = eqPreset { t.eqPreset = v }
         return t
     }
 }

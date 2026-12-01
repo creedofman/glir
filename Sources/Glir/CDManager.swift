@@ -26,6 +26,11 @@ enum Prefs {
         get { let v = UserDefaults.standard.float(forKey: "audiobookSpeed"); return v > 0 ? v : 1 }
         set { UserDefaults.standard.set(newValue, forKey: "audiobookSpeed") }
     }
+    /// Crossfade between songs in seconds (0 = off).
+    static var crossfadeSeconds: Int {
+        get { min(12, max(0, UserDefaults.standard.integer(forKey: "crossfadeSeconds"))) }
+        set { UserDefaults.standard.set(min(12, max(0, newValue)), forKey: "crossfadeSeconds") }
+    }
     static var acoustIDKey: String {
         get { UserDefaults.standard.string(forKey: "acoustIDKey") ?? "" }
         set { UserDefaults.standard.set(newValue.trimmingCharacters(in: .whitespaces), forKey: "acoustIDKey") }

@@ -1,4 +1,5 @@
 import AppKit
+import AVKit
 import GlirCore
 
 @MainActor
@@ -137,6 +138,16 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSSplitV
         for v in [prev, playButton, next, volLow, volume, volHigh, lcd, searchField, searchLabel, viewSwitch, viewLabel, frame,
                   plus, shuffleButton, repeatButton, statusLabel] as [NSView] { root.addSubview(v) }
 
+        if ProcessInfo.processInfo.environment["GLIR_AIRPLAY_PICKER"] == "1" {   // prototype: system route picker
+            let picker = AVRoutePickerView()
+            picker.translatesAutoresizingMaskIntoConstraints = false
+            root.addSubview(picker)
+            NSLayoutConstraint.activate([
+                picker.leadingAnchor.constraint(equalTo: volHigh.trailingAnchor, constant: 6),
+                picker.centerYAnchor.constraint(equalTo: prev.centerYAnchor),
+                picker.widthAnchor.constraint(equalToConstant: 24), picker.heightAnchor.constraint(equalToConstant: 24),
+            ])
+        }
         let topCenter: CGFloat = 46
         NSLayoutConstraint.activate([
             prev.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 18),
@@ -441,6 +452,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSSplitV
         let m = NSMenu()
         func add(_ title: String, _ sel: Selector) { m.addItem(withTitle: title, action: sel, keyEquivalent: "").target = self }
         add("Play", #selector(playSelection(_:)))
+        add("Play Next", #selector(playSelectionNext(_:)))
+        add("Add to Up Next", #selector(addSelectionToUpNext(_:)))
         m.addItem(.separator())
         add("Get Info", #selector(getInfo(_:)))
         add("Look Up Online…", #selector(lookUpOnline(_:)))
@@ -470,6 +483,14 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSSplitV
         let ids = activeSelection().compactMap(\.id)
         if !ids.isEmpty { player.play(queue: ids, startAt: 0) }
     }
+
+    @objc func playSelectionNext(_ sender: Any?) { player.playNext(activeSelection().compactMap(\.id)) }
+    @objc func addSelectionToUpNext(_ sender: Any?) { player.addToUpNext(activeSelection().compactMap(\.id)) }
+    @objc func clearUpNext(_ sender: Any?) { player.clearUpNext() }
+    @objc func showUpNext(_ sender: Any?) { upNextWindow.toggle() }
+    @objc func showEqualizer(_ sender: Any?) { equalizerWindow.toggle() }
+    private lazy var equalizerWindow = EqualizerWindowController()
+    private lazy var upNextWindow = UpNextWindowController(store: store, player: player)
 
     @objc private func addSelectionToPlaylist(_ item: NSMenuItem) {
         guard let pid = item.representedObject as? Int64 else { return }

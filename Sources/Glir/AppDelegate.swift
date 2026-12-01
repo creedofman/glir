@@ -8,6 +8,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var devices: DeviceManager!
     var cds: CDManager!
     var mainWindow: MainWindowController!
+    private var scanner: LoudnessScanner!
+    private var outputMenu: OutputMenuDelegate!
 
     /// Carries settings over from when the app was called Crate (bundle id local.alex.crate).
     private func migrateDefaults() {
@@ -37,8 +39,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         devices = DeviceManager(store: store)
         cds = CDManager(store: store)
         mainWindow = MainWindowController(store: store, player: player, devices: devices, cds: cds)
+        scanner = LoudnessScanner(store: store)
+        outputMenu = OutputMenuDelegate(player: player)
         buildMenu()
         mainWindow.showWindow(nil)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { MainActor.assumeIsolated { self.scanner.scan() } }
         NSApp.activate(ignoringOtherApps: true)
         runDebugHooks()
         if ExternalTools.ffmpeg == nil {
@@ -96,6 +101,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if env("GLIR_DEMO_LOOKUP") == "1" { lookupTour(base); return }
         if env("GLIR_DEMO_CD") != nil { cdTour(base); return }
         if env("GLIR_DEMO_ALBUMS") != nil { albumsTour(base); return }
+        if env("GLIR_DEMO_PLAYBACK") != nil { playbackTour(base); return }
+        if env("GLIR_DEMO_SOUND") != nil { soundTour(base); return }
         later(1.2) { shot("1-importing.png") }
         var token: NSObjectProtocol?
         token = NotificationCenter.default.addObserver(forName: .importFinished, object: nil, queue: .main) { [weak self] _ in
@@ -156,6 +163,127 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// Playback engine check: GLIR_IMPORT=<dir with "Gapless Album" + xf> GLIR_DEMO_PLAYBACK=1 GLIR_PROBE=1 (logs only, plus snapshots).
+    private func playbackTour(_ base: URL) {
+        func later(_ s: Double, _ f: @escaping @MainActor () -> Void) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + s) { MainActor.assumeIsolated { f() } }
+        }
+        let t0 = Probe.start
+        func at() -> String { String(format: "%5.2fs", Date().timeIntervalSince(t0)) }
+        var lastId: Int64?
+        NotificationCenter.default.addObserver(forName: .playerStateChanged, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated {
+                if self.player.currentTrackId != lastId {
+                    lastId = self.player.currentTrackId
+                    log("[\(at())] now playing: \(self.player.currentTrack?.title ?? "(none)") pos=\(String(format: "%.2f", self.player.currentTime))")
+                }
+            }
+        }
+        var token: NSObjectProtocol?
+        token = NotificationCenter.default.addObserver(forName: .importFinished, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated {
+                if let token { NotificationCenter.default.removeObserver(token) }
+                let byTitle = { (t: String) in self.store.tracks.first { $0.title == t }!.id! }
+                let p = self.player!
+                log("library: \(self.store.tracks.count) tracks")
+                later(0.5) {
+                    p.play(queue: [byTitle("Tone 1"), byTitle("Tone 2"), byTitle("Tone 3")], startAt: 0)
+                    log("[\(at())] play: playing=\(p.isPlaying) dur=\(String(format: "%.3f", p.duration))")
+                }
+                later(2) { log("[\(at())] pos=\(String(format: "%.2f", p.currentTime)) playing=\(p.isPlaying)"); p.togglePlayPause() }
+                later(3) { log("[\(at())] paused: pos=\(String(format: "%.2f", p.currentTime)) playing=\(p.isPlaying)"); p.togglePlayPause() }
+                later(3.6) { log("[\(at())] resumed: pos=\(String(format: "%.2f", p.currentTime)) playing=\(p.isPlaying)"); p.seek(toSeconds: 4.5)
+                    log("[\(at())] seek 4.5 -> pos=\(String(format: "%.2f", p.currentTime))") }
+                later(6) {
+                    p.playNext([byTitle("Fade 1")]); p.addToUpNext([byTitle("Fade 2")])
+                    log("[\(at())] up next: \(p.upNextTracks.map(\.title))")
+                    self.mainWindow.showUpNext(nil)
+                    later(0.5) { if let w = NSApp.windows.first(where: { $0.title == "Up Next" }) { self.snapshot(w, to: base.appendingPathComponent("up-next.png")) } }
+                    p.seek(toSeconds: 4.2)
+                }
+                later(9) { p.seek(toSeconds: 6.0) }
+                later(12) { p.seek(toSeconds: 6.0) }
+                later(18) {
+                    log("[\(at())] playing=\(p.isPlaying) skips: \(self.store.tracks.map { "\($0.title)=\($0.skipCount)/\($0.playCount)" })")
+                    p.next()   // skip test on whatever is playing, if anything
+                    Prefs.crossfadeSeconds = 3
+                    p.play(queue: [byTitle("Fade 1"), byTitle("Fade 2")], startAt: 0)
+                    later(0.5) { p.seek(toSeconds: 4.0) }
+                }
+                later(27) {
+                    p.next()
+                    log("[\(at())] after next, skips: \(self.store.tracks.map { "\($0.title)=\($0.skipCount)" })")
+                }
+                later(29) { Prefs.crossfadeSeconds = 0; p.stop(); log("probe: \(p.probe?.summary ?? "off")"); log("demo done") }
+            }
+        }
+    }
+
+    /// Sound features: GLIR_IMPORT=<dir with Quiet, Loud, Bass64, Opts tones> GLIR_DEMO_SOUND=1 GLIR_PROBE=1 (logs only).
+    private func soundTour(_ base: URL) {
+        var clock = 0.0
+        func step(_ dt: Double, _ f: @escaping @MainActor () -> Void) {
+            clock += dt
+            DispatchQueue.main.asyncAfter(deadline: .now() + clock) { MainActor.assumeIsolated { f() } }
+        }
+        var token: NSObjectProtocol?
+        token = NotificationCenter.default.addObserver(forName: .importFinished, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated {
+                if let token { NotificationCenter.default.removeObserver(token) }
+                let p = self.player!
+                @MainActor func id(_ t: String) -> Int64 { self.store.tracks.first { $0.title == t }!.id! }
+                @MainActor func level(_ label: String) {
+                    step(1.0) { p.probe?.resetLevel() }
+                    step(1.5) { log("LEVEL \(label): \(String(format: "%.1f", p.probe?.levelDB ?? 0)) dB RMS") }
+                }
+                step(0.5) {
+                    for t in self.store.tracks {
+                        log("LOUDNESS \(t.title): \(t.loudness.map { String(format: "%.1f LUFS", $0) } ?? "nil") peak \(t.peak.map { String(format: "%.1f", $0) } ?? "nil") gain \(String(format: "%+.1f", TrackGain.db(for: t, soundCheck: true))) dB")
+                    }
+                }
+                // Sound Check on vs off
+                for (name, on) in [("on", true), ("off", false)] {
+                    for t in ["Quiet", "Loud"] {
+                        step(0.3) { Prefs.soundCheck = on; NotificationCenter.default.post(name: .soundSettingsChanged, object: nil); p.play(queue: [id(t)], startAt: 0) }
+                        level("\(t) soundcheck \(name)")
+                    }
+                }
+                step(0.2) { Prefs.soundCheck = true; NotificationCenter.default.post(name: .soundSettingsChanged, object: nil) }
+                // Equalizer on a 64 Hz tone
+                step(0.3) { p.play(queue: [id("Bass64")], startAt: 0) }
+                level("64Hz EQ off")
+                for name in ["Bass Booster", "Bass Reducer", "Flat"] {
+                    step(0.2) { Prefs.eqGains = Equalizer.preset(named: name)!.gains; Prefs.eqEnabled = true
+                        NotificationCenter.default.post(name: .soundSettingsChanged, object: nil) }
+                    level("64Hz EQ \(name)")
+                }
+                // per-song preset beats the window curve
+                step(0.2) {
+                    Prefs.eqGains = Equalizer.preset(named: "Bass Booster")!.gains
+                    var e = TrackEdit(); e.eqPreset = "Bass Reducer"
+                    self.store.applyEdit(e, to: [self.store.tracksById[id("Bass64")]!])
+                    p.play(queue: [id("Bass64")], startAt: 0)
+                }
+                level("64Hz window=Bass Booster, song=Bass Reducer")
+                step(0.2) { Prefs.eqEnabled = false; NotificationCenter.default.post(name: .soundSettingsChanged, object: nil) }
+                // start/stop times
+                step(0.3) {
+                    var e = TrackEdit(); e.startTime = .some(2); e.stopTime = .some(5)
+                    self.store.applyEdit(e, to: [self.store.tracksById[id("Opts")]!])
+                    p.play(queue: [id("Opts"), id("Bass64")], startAt: 0)
+                    log("OPTS start: pos=\(String(format: "%.2f", p.currentTime)) duration=\(String(format: "%.2f", p.duration)) track=\(p.currentTrack?.title ?? "-")")
+                }
+                step(1.5) { log("OPTS +1.5s: pos=\(String(format: "%.2f", p.currentTime)) track=\(p.currentTrack?.title ?? "-")") }
+                step(2.5) { log("OPTS +4.0s: pos=\(String(format: "%.2f", p.currentTime)) track=\(p.currentTrack?.title ?? "-") (expected Bass64 after stop at 5s)") }
+                // output devices
+                step(0.5) {
+                    log("OUTPUTS: " + AudioOutput.devices().map { "\($0.name)\($0.isAirPlay ? " [AirPlay]" : "")" }.joined(separator: ", "))
+                    p.stop(); log("demo done")
+                }
+            }
+        }
+    }
+
     private func env(_ k: String) -> String? { ProcessInfo.processInfo.environment[k] }
 
     /// Album views + audiobooks: GLIR_IMPORT=<music> GLIR_DEMO_ALBUMS=<books dir> [GLIR_DEMO_DEVICE=/Volumes/GLIRTEST]
@@ -188,7 +316,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     if let b = self.store.tracks.first(where: { $0.isAudiobook && $0.fileExtension == "m4b" }), let id = b.id {
                         self.store.setBookmark(id, 600)
                         self.player.play(queue: [id], startAt: 0)
-                        later(1.5) { log("resume: bookmark 600 → playing at \(Int(self.player.currentTime))s") }
+                        later(1.5) { log("resume: bookmark 600 → playing at \(Int(self.player.currentTime))s")
+                            let p0 = self.player.currentTime
+                            self.player.setAudiobookSpeed(2)
+                            later(2) { log("speed 2x: advanced \(String(format: "%.2f", self.player.currentTime - p0))s of song time in 2s wall"); self.player.setAudiobookSpeed(1) }
+                        }
                     }
                 }
                 later(9) {
@@ -403,7 +535,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             item("as List", #selector(MainWindowController.setViewMode(_:)), "3", [.command, .option], target: w).tagged(0),
             item("as Album List", #selector(MainWindowController.setViewMode(_:)), "4", [.command, .option], target: w).tagged(1),
             item("as Grid", #selector(MainWindowController.setViewMode(_:)), "5", [.command, .option], target: w).tagged(2),
+            .separator(),
+            item("Show Equalizer", #selector(MainWindowController.showEqualizer(_:)), "e", [.command, .option], target: w),
         ])
+        let output = NSMenuItem(title: "Output Device", action: nil, keyEquivalent: "")
+        output.submenu = NSMenu(title: "Output Device")
+        output.submenu!.delegate = outputMenu
         let speed = NSMenuItem(title: "Audiobook Speed", action: nil, keyEquivalent: "")
         speed.submenu = NSMenu(title: "Audiobook Speed")
         for r in MainWindowController.speeds {
@@ -415,9 +552,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             item("Next Song", #selector(MainWindowController.nextTrack(_:)), arrowRight, target: w),
             item("Previous Song", #selector(MainWindowController.previousTrack(_:)), arrowLeft, target: w),
             .separator(),
+            item("Play Next", #selector(MainWindowController.playSelectionNext(_:)), "", target: w),
+            item("Add to Up Next", #selector(MainWindowController.addSelectionToUpNext(_:)), "", target: w),
+            item("Clear Up Next", #selector(MainWindowController.clearUpNext(_:)), "", target: w),
+            item("Show Up Next", #selector(MainWindowController.showUpNext(_:)), "u", [.command, .option], target: w),
+            .separator(),
             item("Shuffle", #selector(MainWindowController.toggleShuffle(_:)), "s", [.command, .option], target: w),
             item("Repeat (Off / All / One)", #selector(MainWindowController.cycleRepeat(_:)), "r", [.command, .option], target: w),
             speed,
+            output,
             .separator(),
             item("Volume Up", #selector(MainWindowController.volumeUp(_:)), arrowUp, target: w),
             item("Volume Down", #selector(MainWindowController.volumeDown(_:)), arrowDown, target: w),

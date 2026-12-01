@@ -108,6 +108,24 @@ public final class LibraryDatabase: @unchecked Sendable {
                 t.add(column: "bookmark", .double).notNull().defaults(to: 0)
             }
         }
+        m.registerMigration("v3-skips") { db in
+            try db.alter(table: "track") { t in
+                t.add(column: "skipCount", .integer).notNull().defaults(to: 0)
+                t.add(column: "lastSkipped", .datetime)
+            }
+        }
+        m.registerMigration("v4-playback-options") { db in
+            try db.alter(table: "track") { t in
+                t.add(column: "loudness", .double)
+                t.add(column: "peak", .double)
+                t.add(column: "volumeAdjustment", .integer).notNull().defaults(to: 0)
+                t.add(column: "startTime", .double)
+                t.add(column: "stopTime", .double)
+                t.add(column: "skipWhenShuffling", .boolean).notNull().defaults(to: false)
+                t.add(column: "rememberPosition", .boolean).notNull().defaults(to: false)
+                t.add(column: "eqPreset", .text).notNull().defaults(to: "")
+            }
+        }
         return m
     }
 
@@ -149,9 +167,23 @@ public final class LibraryDatabase: @unchecked Sendable {
         }
     }
 
+    /// Stores a Sound Check measurement quietly (no dateModified change).
+    public func setLoudness(id: Int64, lufs: Double, peak: Double) throws {
+        try dbQueue.write { db in
+            try db.execute(sql: "UPDATE track SET loudness = ?, peak = ? WHERE id = ?", arguments: [lufs, peak, id])
+        }
+    }
+
     public func markPlayed(id: Int64, at date: Date = Date()) throws {
         try dbQueue.write { db in
             try db.execute(sql: "UPDATE track SET playCount = playCount + 1, lastPlayed = ? WHERE id = ?",
+                           arguments: [date, id])
+        }
+    }
+
+    public func markSkipped(id: Int64, at date: Date = Date()) throws {
+        try dbQueue.write { db in
+            try db.execute(sql: "UPDATE track SET skipCount = skipCount + 1, lastSkipped = ? WHERE id = ?",
                            arguments: [date, id])
         }
     }

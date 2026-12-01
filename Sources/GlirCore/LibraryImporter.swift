@@ -99,6 +99,9 @@ public final class LibraryImporter: @unchecked Sendable {
 
     /// Imports one file. `overrideTag` replaces whatever metadata the source has (used for CD rips).
     /// Audiobook formats the Y2 plays that are kept as-is (M4B keeps its chapters).
+    /// Sound Check measurement while importing (needs ffmpeg; skipped quietly without it).
+    nonisolated(unsafe) public static var analyzeLoudnessOnImport = true
+
     public static let audiobookPassthrough: Set<String> = ["mp3", "m4b", "m4a"]
 
     static func looksLikeAudiobook(ext: String, genre: String?) -> Bool {
@@ -190,6 +193,7 @@ public final class LibraryImporter: @unchecked Sendable {
         if track.duration > 0 {
             track.bitrate = Int(Double(track.fileSize) * 8 / track.duration / 1000)
         }
+        if Self.analyzeLoudnessOnImport, let l = LoudnessAnalyzer.analyze(dest) { track.loudness = l.lufs; track.peak = l.peakDB }
         track.dateAdded = Date()
         track.dateModified = Date()
         return try db.insert(track)
