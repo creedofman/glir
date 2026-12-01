@@ -41,6 +41,11 @@ final class LibraryStore {
     private(set) var isImporting = false
     /// Podcast subscriptions, refreshing and downloads.
     lazy var podcasts = PodcastManager(store: self)
+    /// Libraries shared by other Macs, and the sharing server for this one.
+    lazy var shared = SharedLibraries(store: self)
+    lazy var sharing = SharingManager(store: self)
+    /// Songs of connected shared libraries (read-only, negative ids); kept apart from the database.
+    private var remoteTracks: [Int64: Track] = [:]
     private var pendingImports: [([URL], Int64?, ImportKind)] = []
 
     init() throws {
@@ -55,6 +60,7 @@ final class LibraryStore {
     func reloadTracks() {
         tracks = (try? db.allTracks()) ?? []
         tracksById = Dictionary(uniqueKeysWithValues: tracks.compactMap { t in t.id.map { ($0, t) } })
+        tracksById.merge(remoteTracks) { a, _ in a }
         albumRatings = (try? db.albumRatings()) ?? [:]
         resolvedCache = nil
         NotificationCenter.default.post(name: .libraryChanged, object: self)
@@ -120,7 +126,17 @@ final class LibraryStore {
         NotificationCenter.default.post(name: .playlistsChanged, object: self)
     }
 
-    func url(for t: Track) -> URL { LibraryPaths.media.appendingPathComponent(t.relativePath) }
+    func url(for t: Track) -> URL {
+        if (t.id ?? 0) < 0 { return shared.cacheURL(for: t) }   // a song of a shared library: its downloaded copy
+        return LibraryPaths.media.appendingPathComponent(t.relativePath)
+    }
+
+    /// Makes a shared library's songs known to the player (replacing that library's earlier ones).
+    func registerRemote(_ list: [Track], replacingPrefix index: Int) {
+        let lo = -(Int64(index + 1) * SharedLibraries.idScale), hi = -(Int64(index) * SharedLibraries.idScale)
+        for id in remoteTracks.keys where id > lo && id <= hi { remoteTracks[id] = nil; tracksById[id] = nil }
+        for t in list { if let id = t.id { remoteTracks[id] = t; tracksById[id] = t } }
+    }
 
     /// Contents of a playlist of any kind: stored order, smart-rule matches, or a folder's combined children.
     func trackIds(inPlaylist id: Int64) -> [Int64] {
@@ -142,6 +158,7 @@ final class LibraryStore {
     // MARK: Editing
 
     func update(_ t: Track, undoName: String? = nil) {
+        guard (t.id ?? 0) > 0 else { return }   // shared songs are read-only
         let old = t.id.flatMap { tracksById[$0] }
         try? db.update(t)
         reloadTracks()
@@ -192,7 +209,8 @@ final class LibraryStore {
     }
 
     /// Removes tracks from the library; optionally moves their files to the Trash. Undoable (files come back from the Trash).
-    func remove(ids: [Int64], moveFilesToTrash: Bool) {
+    func remove(ids ids0: [Int64], moveFilesToTrash: Bool) {
+        let ids = ids0.filter { $0 > 0 }
         let removed = ids.compactMap { tracksById[$0] }
         let items = (try? db.playlistItems(forTracks: ids)) ?? []
         var trashed: [(original: URL, trash: URL)] = []
@@ -231,7 +249,7 @@ final class LibraryStore {
     /// Per-track edits (e.g. from an online lookup).
     func applyEdits(_ pairs: [(Track, TrackEdit)], verb: String = "Updating", actionName: String? = nil, completion: (() -> Void)? = nil) {
         // use fresh copies so we never write stale data back
-        let work = pairs.compactMap { p in p.0.id.flatMap { tracksById[$0] }.map { ($0, p.1) } }.filter { !$0.1.isEmpty }
+        let work = pairs.compactMap { p in p.0.id.flatMap { tracksById[$0] }.map { ($0, p.1) } }.filter { !$0.1.isEmpty && ($0.0.id ?? 0) > 0 }
         guard !work.isEmpty else { completion?(); return }
         // Undo: the inverse edit for each song, from its values right now (artwork from the file's current picture).
         let inverses: [(Int64, TrackEdit)] = work.compactMap { t, e in
@@ -430,7 +448,9 @@ final class LibraryStore {
         reloadPlaylists()
     }
 
-    func add(_ ids: [Int64], toPlaylist pid: Int64) {
+    func add(_ ids0: [Int64], toPlaylist pid: Int64) {
+        let ids = ids0.filter { $0 > 0 }
+        guard !ids.isEmpty else { return }
         guard let p = playlist(pid), !p.isFolder, !p.isSmart else { return }
         playlistChange("Add to Playlist", existing: [pid]) { try? db.addTracks(ids, toPlaylist: pid); return [] }
         resolvedCache = nil

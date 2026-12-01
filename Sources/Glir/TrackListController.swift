@@ -85,7 +85,8 @@ final class TrackListController: NSViewController, NSTableViewDataSource, NSTabl
         case .library: return "library"
         case .audiobooks: return "audiobooks"
         case .playlist(let id): return ViewOptionsStore.sourceKey(playlist: id)
-        case .device, .cd, .podcasts: return "other"
+        case .shared(let id): return "shared-" + id
+        case .device, .cd, .podcasts, .radioFavorites, .radioDirectory: return "other"
         }
     }
     static let fixedColumns: Set<String> = ["playing", "enabled"]
@@ -247,7 +248,8 @@ final class TrackListController: NSViewController, NSTableViewDataSource, NSTabl
         case .library: list = store.tracks.filter { $0.mediaKind == MediaKind.music }
         case .audiobooks: list = store.tracks.filter(\.isAudiobook)
         case .playlist(let id): list = store.tracks(inPlaylist: id)
-        case .device, .cd, .podcasts: list = []
+        case .shared(let id): list = store.shared.tracks(in: id)
+        case .device, .cd, .podcasts, .radioFavorites, .radioDirectory: list = []
         }
         unfilteredCount = list.count
         let terms = searchText.split(separator: " ").map(String.init)
@@ -492,13 +494,14 @@ final class TrackListController: NSViewController, NSTableViewDataSource, NSTabl
             case .alertSecondButtonReturn: store.remove(ids: ids, moveFilesToTrash: false)
             default: break
             }
-        case .device, .cd, .podcasts: break
+        case .device, .cd, .podcasts, .shared, .radioFavorites, .radioDirectory: break
         }
     }
 
     @objc private func locateClicked() {
         if let t = targetRows().compactMap({ displayed.indices.contains($0) ? displayed[$0] : nil }).first(where: { $0.id.map(store.missingIds.contains) ?? false }) { onLocate?(t) }
     }
+    @objc private func copyToLibraryClicked() { store.shared.copyToLibrary(selectedTracks().compactMap(\.id)) }
     @objc private func playNextClicked() { player.playNext(selectedTracks().compactMap(\.id)) }
     @objc private func addToUpNextClicked() { player.addToUpNext(selectedTracks().compactMap(\.id)) }
 
@@ -549,6 +552,14 @@ final class TrackListController: NSViewController, NSTableViewDataSource, NSTabl
             return
         }
         guard !targetRows().isEmpty else { return }
+        if case .shared = source {   // someone else's songs: play, or copy into the library
+            menu.addItem(withTitle: "Play", action: #selector(playClicked), keyEquivalent: "").target = self
+            menu.addItem(withTitle: "Play Next", action: #selector(playNextClicked), keyEquivalent: "").target = self
+            menu.addItem(withTitle: "Add to Up Next", action: #selector(addToUpNextClicked), keyEquivalent: "").target = self
+            menu.addItem(.separator())
+            menu.addItem(withTitle: "Copy to Library", action: #selector(copyToLibraryClicked), keyEquivalent: "").target = self
+            return
+        }
         menu.addItem(withTitle: "Play", action: #selector(playClicked), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Play Next", action: #selector(playNextClicked), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Add to Up Next", action: #selector(addToUpNextClicked), keyEquivalent: "").target = self
@@ -600,7 +611,7 @@ final class TrackListController: NSViewController, NSTableViewDataSource, NSTabl
         guard displayed.indices.contains(row), let id = displayed[row].id else { return nil }
         let item = NSPasteboardItem()
         item.setString(String(id), forType: .trackID)
-        item.setString(store.url(for: displayed[row]).absoluteString, forType: .fileURL)
+        if id > 0 { item.setString(store.url(for: displayed[row]).absoluteString, forType: .fileURL) }
         return item
     }
 

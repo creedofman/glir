@@ -80,6 +80,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         xmlUpdater.start()
         autoAdd = AutoAddWatcher(store: store)
         autoAdd.apply()
+        store.sharing.player = player
+        store.sharing.apply()          // starts the server only if the user has opted in
+        store.shared.startBrowsing()   // finds libraries shared on the network
+        if let a = ProcessInfo.processInfo.environment["GLIR_SHARED_CONNECT"], LibraryPaths.isTestMode {
+            let parts = a.split(separator: ",", maxSplits: 1).map(String.init)
+            store.shared.addManual(parts[0], password: parts.count > 1 ? parts[1] : "")
+        }
         NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.store.refreshMissing() }
         }
@@ -199,6 +206,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         if env("GLIR_DEMO_MINI") != nil { miniTour(base); return }
         if env("GLIR_DEMO_M5") != nil { m5Tour(base); return }
         if env("GLIR_DEMO_PODCASTS") != nil { podcastTour(base); return }
+        if env("GLIR_DEMO_SHARE") != nil { shareTour(base); return }
+        if env("GLIR_DEMO_RADIO") != nil { radioTour(base); return }
         if env("GLIR_DEMO_SMART") != nil { smartTour(base); return }
         if env("GLIR_DEMO_PLAYBACK") != nil { playbackTour(base); return }
         if env("GLIR_DEMO_SOUND") != nil { soundTour(base); return }
@@ -1009,6 +1018,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             .separator(),
             item("Add to Library…", #selector(MainWindowController.addToLibrary(_:)), "o", target: w),
             item("Add Audiobooks…", #selector(MainWindowController.addAudiobooks(_:)), "o", [.command, .shift], target: w),
+            .separator(),
+            item("Connect to Shared Library…", #selector(MainWindowController.connectToSharedLibrary(_:)), target: w),
+            item("Copy to Library", #selector(MainWindowController.copySelectionToLibrary(_:)), target: w),
             .separator(),
             convertMenu(w),
             item("Burn Playlist to Disc…", #selector(MainWindowController.burnPlaylist(_:)), target: w),

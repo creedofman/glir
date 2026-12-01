@@ -8,6 +8,9 @@ enum Source: Equatable {
     case playlist(Int64)
     case device(URL)
     case cd(URL)
+    case shared(String)
+    case radioFavorites
+    case radioDirectory
 }
 
 extension NSPasteboard.PasteboardType {
@@ -16,7 +19,7 @@ extension NSPasteboard.PasteboardType {
 }
 
 final class SourceNode: NSObject {
-    enum Kind: Equatable { case header, library, audiobooks, podcasts, playlist(Int64), device(URL), cd(URL) }
+    enum Kind: Equatable { case header, library, audiobooks, podcasts, playlist(Int64), device(URL), cd(URL), shared(String), radioFavorites, radioDirectory }
     let kind: Kind
     var title: String
     var children: [SourceNode] = []
@@ -56,8 +59,14 @@ final class SourceListController: NSViewController, NSOutlineViewDataSource, NSO
     private let podcastsNode = SourceNode(.podcasts, "Podcasts")
     private let playlistsHeader = SourceNode(.header, "PLAYLISTS")
     private let devicesHeader = SourceNode(.header, "DEVICES")
+    private let sharedHeader = SourceNode(.header, "SHARED")
+    private let radioHeader = SourceNode(.header, "RADIO")
     private var roots: [SourceNode] {
-        devicesHeader.children.isEmpty ? [libraryHeader, playlistsHeader] : [libraryHeader, devicesHeader, playlistsHeader]
+        var r = [libraryHeader, radioHeader]
+        if !sharedHeader.children.isEmpty { r.append(sharedHeader) }
+        if !devicesHeader.children.isEmpty { r.append(devicesHeader) }
+        r.append(playlistsHeader)
+        return r
     }
     private(set) var selected: Source = .library
     var onEditSmart: ((Int64) -> Void)?
@@ -71,6 +80,7 @@ final class SourceListController: NSViewController, NSOutlineViewDataSource, NSO
         self.cds = cds
         super.init(nibName: nil, bundle: nil)
         libraryHeader.children = [musicNode, audiobooksNode, podcastsNode]
+        radioHeader.children = [SourceNode(.radioFavorites, "Favorites"), SourceNode(.radioDirectory, "Station Directory")]
     }
     required init?(coder: NSCoder) { fatalError() }
 
@@ -105,6 +115,7 @@ final class SourceListController: NSViewController, NSOutlineViewDataSource, NSO
         NotificationCenter.default.addObserver(self, selector: #selector(devicesChanged(_:)), name: .devicesChanged, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(cdsChanged), name: .cdsChanged, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(cdUpdated(_:)), name: .cdUpdated, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(sharedListChanged(_:)), name: .sharedChanged, object: nil)
         rebuild()
         outline.expandItem(nil, expandChildren: true)
         select(.library)
@@ -121,6 +132,19 @@ final class SourceListController: NSViewController, NSOutlineViewDataSource, NSO
     }
 
     @objc private func cdsChanged() { rebuild() }
+
+    /// A shared library appeared, vanished, or changed state.
+    @objc private func sharedListChanged(_ n: Notification) {
+        let ids = store.shared.libraries.map(\.id)
+        let have = sharedHeader.children.compactMap { node -> String? in if case .shared(let i) = node.kind { return i } else { return nil } }
+        if ids != have { rebuild(); return }
+        for node in sharedHeader.children {   // retitle / refresh the busy marker
+            if case .shared(let id) = node.kind, let lib = store.shared.library(id) {
+                node.title = lib.name
+                outline.reloadItem(node)
+            }
+        }
+    }
 
     /// Retitle a disc's row when its album name becomes known.
     @objc private func cdUpdated(_ n: Notification) {
@@ -145,6 +169,7 @@ final class SourceListController: NSViewController, NSOutlineViewDataSource, NSO
         }
         rebuilding = true
         defer { rebuilding = false }
+        sharedHeader.children = store.shared.libraries.map { SourceNode(.shared($0.id), $0.name) }
         playlistsHeader.children = nodes(nil)
         devicesHeader.children = cds.orderedVolumes.compactMap { url in cds.session(url).map { SourceNode(.cd(url), cdTitle($0)) } }
             + devices.devices.map { SourceNode(.device($0.volume), $0.displayName) }
@@ -156,6 +181,7 @@ final class SourceListController: NSViewController, NSOutlineViewDataSource, NSO
         case .playlist(let id) where !store.playlists.contains(where: { $0.id == id }): select(.library)
         case .device(let url) where devices.device(at: url) == nil: select(.library)
         case .cd(let url) where cds.session(url) == nil: select(.library)
+        case .shared(let id) where store.shared.library(id) == nil: select(.library)
         default: select(selected, notify: false)
         }
     }
@@ -197,6 +223,9 @@ final class SourceListController: NSViewController, NSOutlineViewDataSource, NSO
             case .playlist(let id): return findNode(id, in: playlistsHeader.children)
             case .device(let url): return devicesHeader.children.first { $0.kind == .device(url) }
             case .cd(let url): return devicesHeader.children.first { $0.kind == .cd(url) }
+            case .shared(let id): return sharedHeader.children.first { $0.kind == .shared(id) }
+            case .radioFavorites: return radioHeader.children.first { $0.kind == .radioFavorites }
+            case .radioDirectory: return radioHeader.children.first { $0.kind == .radioDirectory }
             }
         }()
         guard let node else { return }
@@ -266,6 +295,12 @@ final class SourceListController: NSViewController, NSOutlineViewDataSource, NSO
         if case .cd = node.kind { symbol = "opticaldisc" }
         if node.kind == .audiobooks { symbol = "book.closed" }
         if node.kind == .podcasts { symbol = "dot.radiowaves.left.and.right" }
+        if node.kind == .radioFavorites { symbol = "star" }
+        if node.kind == .radioDirectory { symbol = "antenna.radiowaves.left.and.right" }
+        if case .shared(let sid) = node.kind {
+            symbol = store.shared.library(sid)?.state == .connected ? "music.note.house.fill" : "music.note.house"
+            if NSImage(systemSymbolName: symbol, accessibilityDescription: nil) == nil { symbol = "network" }
+        }
         let iv = NSImageView(image: NSImage(systemSymbolName: symbol, accessibilityDescription: nil) ?? NSImage())
         iv.translatesAutoresizingMaskIntoConstraints = false
         iv.contentTintColor = node.kind == .library ? Theme.selection : NSColor(white: 0.35, alpha: 1)
@@ -338,6 +373,9 @@ final class SourceListController: NSViewController, NSOutlineViewDataSource, NSO
         case .playlist(let id): selected = .playlist(id)
         case .device(let url): selected = .device(url)
         case .cd(let url): selected = .cd(url)
+        case .shared(let id): selected = .shared(id)
+        case .radioFavorites: selected = .radioFavorites
+        case .radioDirectory: selected = .radioDirectory
         case .header: return
         }
         onSelect?(selected)
@@ -393,6 +431,14 @@ final class SourceListController: NSViewController, NSOutlineViewDataSource, NSO
             let ej = menu.addItem(withTitle: "Eject", action: #selector(ejectCDMenu(_:)), keyEquivalent: "")
             ej.target = self
             ej.representedObject = url
+        case .shared(let id):
+            let connected = store.shared.library(id)?.state == .connected
+            let c = menu.addItem(withTitle: connected ? "Refresh" : "Connect", action: #selector(sharedConnectMenu(_:)), keyEquivalent: "")
+            c.target = self; c.representedObject = id
+            if connected {
+                let d = menu.addItem(withTitle: "Disconnect", action: #selector(sharedDisconnectMenu(_:)), keyEquivalent: "")
+                d.target = self; d.representedObject = id
+            }
         case .device(let url):
             guard devices.device(at: url)?.isSetUp == true else { return }
             let sync = menu.addItem(withTitle: devices.syncingVolume == url ? "Cancel Sync" : "Sync",
@@ -407,6 +453,14 @@ final class SourceListController: NSViewController, NSOutlineViewDataSource, NSO
             ej.representedObject = url
         default: break
         }
+    }
+
+    @objc private func sharedConnectMenu(_ item: NSMenuItem) {
+        guard let id = item.representedObject as? String else { return }
+        store.shared.connect(id)
+    }
+    @objc private func sharedDisconnectMenu(_ item: NSMenuItem) {
+        if let id = item.representedObject as? String { store.shared.disconnect(id) }
     }
 
     @objc private func syncMenu(_ item: NSMenuItem) {
@@ -484,19 +538,21 @@ final class SourceListController: NSViewController, NSOutlineViewDataSource, NSO
         }
         switch node.kind {
         case .audiobooks:   // files → import as audiobooks; songs → mark them as audiobooks
+            if hasTracks, droppedTrackIds(info.draggingPasteboard).contains(where: { $0 < 0 }) { return [] }
             o.setDropItem(node, dropChildIndex: NSOutlineViewDropOnItemIndex)
             return .copy
+        case .shared, .radioFavorites, .radioDirectory: return []
         case .playlist:
             guard !node.isFolder, !node.isSmart else { return [] }   // only hand-made playlists take songs
             o.setDropItem(node, dropChildIndex: NSOutlineViewDropOnItemIndex)
             return .copy
         case .library:
-            if hasTracks { return [] }   // already in the library
+            if hasTracks { return droppedTrackIds(info.draggingPasteboard).allSatisfy { $0 < 0 } ? copyDrop(o, node) : [] }   // shared songs are copied; own songs are already here
             o.setDropItem(node, dropChildIndex: NSOutlineViewDropOnItemIndex)
             return .copy
         case .cd, .podcasts: return []
         case .device(let url):
-            guard hasTracks, devices.device(at: url)?.isSetUp == true else { return [] }
+            guard hasTracks, devices.device(at: url)?.isSetUp == true, !droppedTrackIds(info.draggingPasteboard).contains(where: { $0 < 0 }) else { return [] }
             o.setDropItem(node, dropChildIndex: NSOutlineViewDropOnItemIndex)
             return .copy
         case .header:
@@ -506,6 +562,11 @@ final class SourceListController: NSViewController, NSOutlineViewDataSource, NSO
             }
             return []
         }
+    }
+
+    private func copyDrop(_ o: NSOutlineView, _ node: SourceNode) -> NSDragOperation {
+        o.setDropItem(node, dropChildIndex: NSOutlineViewDropOnItemIndex)
+        return .copy
     }
 
     func outlineView(_ o: NSOutlineView, acceptDrop info: NSDraggingInfo, item: Any?, childIndex index: Int) -> Bool {
@@ -535,6 +596,7 @@ final class SourceListController: NSViewController, NSOutlineViewDataSource, NSO
             }
             if !urls.isEmpty { store.importURLs(urls, kind: .audiobook); return true }
             return false
+        case .shared, .radioFavorites, .radioDirectory: return false
         case .playlist(let id): target = id
         case .header: target = store.createPlaylist(name: "untitled playlist")?.id
         case .library: break
@@ -544,6 +606,7 @@ final class SourceListController: NSViewController, NSOutlineViewDataSource, NSO
             return true
         case .cd, .podcasts: return false
         }
+        if !ids.isEmpty, ids.allSatisfy({ $0 < 0 }) { store.shared.copyToLibrary(ids, addTo: target); return true }   // songs from a shared library
         if !ids.isEmpty, let t = target { store.add(ids, toPlaylist: t); return true }
         if !urls.isEmpty { store.importURLs(urls, addTo: target); return true }
         return false

@@ -13,6 +13,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSSplitV
     let trackList: TrackListController
     let deviceView: DeviceViewController
     let podcastsView: PodcastsViewController
+    let radioView: RadioViewController
     let albumList = AlbumListController()
     let albumGrid = AlbumGridController()
     let browseViews = BrowseKind.allCases.map { BrowseController(kind: $0) }
@@ -58,6 +59,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSSplitV
         trackList = TrackListController(store: store, player: player)
         deviceView = DeviceViewController(devices: devices, store: store)
         podcastsView = PodcastsViewController(store: store, player: player)
+        radioView = RadioViewController(favorites: RadioFavorites(file: LibraryPaths.root.appendingPathComponent("Radio Stations.json")))
+        RadioPlayer.shared.player = player
         duplicatesView = DuplicatesViewController(store: store)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1180, height: 720),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
@@ -89,7 +92,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSSplitV
         let next = AquaButton(glyph: .next, size: NSSize(width: 30, height: 30))
         prev.action = { [weak self] in self?.player.previous() }
         next.action = { [weak self] in self?.player.next() }
-        playButton.action = { [weak self] in self?.player.togglePlayPause() }
+        playButton.action = { [weak self] in self?.playPause(nil) }
 
         volume.controlSize = .small
         volume.translatesAutoresizingMaskIntoConstraints = false
@@ -281,6 +284,21 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSSplitV
             show(podcastsView.view)
             podcastsView.reload()
             statusLabel.stringValue = podcastsView.statusText
+        case .radioFavorites, .radioDirectory:
+            showingTracks = false
+            viewSwitch.isEnabled = false
+            searchField.isEnabled = false
+            show(radioView.view)
+            radioView.mode = s == .radioFavorites ? .favorites : .directory
+            statusLabel.stringValue = ""
+        case .shared(let id):
+            showingTracks = true
+            viewSwitch.isEnabled = true
+            searchField.isEnabled = true
+            if let lib = store.shared.library(id), lib.state != .connected, lib.state != .connecting { store.shared.connect(id) }
+            trackList.source = s
+            showLibraryView()
+            trackList.updateStatus()
         case .cd(let url):
             showingTracks = false
             viewSwitch.isEnabled = false
@@ -347,6 +365,14 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSSplitV
         let nc = NotificationCenter.default
         nc.addObserver(self, selector: #selector(refreshLCD), name: .playerStateChanged, object: nil)
         nc.addObserver(self, selector: #selector(refreshLCD), name: .playerTick, object: nil)
+        nc.addObserver(self, selector: #selector(refreshLCD), name: .radioChanged, object: nil)
+        nc.addObserver(self, selector: #selector(sharedStatusChanged(_:)), name: .sharedStatus, object: nil)
+        nc.addObserver(self, selector: #selector(sharedLibraryChanged(_:)), name: .sharedChanged, object: nil)
+        nc.addObserver(forName: .volumeChangedExternally, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { if let self { self.volume.floatValue = self.player.volume; RadioPlayer.shared.applyVolume() } }
+        }
+        let sharedLibs = store.shared
+        ArtworkCache.remoteArtwork = { t in sharedLibs.artworkData(for: t) }
         nc.addObserver(self, selector: #selector(importProgress(_:)), name: .importProgress, object: nil)
         nc.addObserver(self, selector: #selector(importFinished), name: .importFinished, object: nil)
         nc.addObserver(self, selector: #selector(syncProgress(_:)), name: .syncProgress, object: nil)
@@ -362,6 +388,16 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSSplitV
         repeatButton.isOn = player.repeatMode != .off
         repeatButton.glyph = .symbol(player.repeatMode == .one ? "repeat.1" : "repeat")
         if importStatus != nil { return }   // import progress owns the LCD
+        let radio = RadioPlayer.shared
+        if radio.isActive, let st = radio.station {
+            playButton.glyph = radio.isPlaying ? .pause : .play
+            let np = radio.nowPlaying.isEmpty ? nil : Icy.split(radio.nowPlaying)
+            lcd.line1 = np.map { $0.title } ?? st.name
+            lcd.line2 = np.map { ($0.artist.isEmpty ? "" : $0.artist + " — ") + st.name } ?? (radio.status.isEmpty ? "Internet Radio" : radio.status)
+            lcd.duration = 0; lcd.elapsed = 0
+            lcd.showsProgress = false
+            return
+        }
         if let t = player.currentTrack {
             lcd.line1 = t.title
             lcd.line2 = [t.artist, t.album].filter { !$0.isEmpty }.joined(separator: " — ")
@@ -401,11 +437,45 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSSplitV
 
     // MARK: Actions (also targets of the main menu)
 
-    @objc func volumeChanged() { player.volume = volume.floatValue }
+    @objc func volumeChanged() { player.volume = volume.floatValue; RadioPlayer.shared.applyVolume() }
+
+    @objc private func sharedStatusChanged(_ n: Notification) {
+        let t = n.userInfo?["text"] as? String ?? ""
+        if t.isEmpty { trackList.updateStatus() } else { statusLabel.stringValue = t }
+    }
+    @objc private func sharedLibraryChanged(_ n: Notification) {
+        if case .shared(let id) = sourceList.selected {
+            trackList.reload(keepSelection: true)
+            if let lib = store.shared.library(id) {
+                switch lib.state {
+                case .failed(let why): statusLabel.stringValue = "Couldn't open “\(lib.name)”: \(why)"
+                case .connecting: statusLabel.stringValue = "Connecting to “\(lib.name)”…"
+                default: trackList.updateStatus()
+                }
+            }
+        }
+    }
+
+    @objc func connectToSharedLibrary(_ sender: Any?) {
+        let a = NSAlert()
+        a.messageText = "Connect to a Shared Library"
+        a.informativeText = "Enter the address shown in the other Mac's Settings ▸ Sharing, for example 192.168.1.20:52480. Libraries on your network normally appear in the sidebar by themselves."
+        let f = NSTextField(frame: NSRect(x: 0, y: 0, width: 280, height: 22)); f.placeholderString = "host:port"
+        a.accessoryView = f
+        a.addButton(withTitle: "Connect"); a.addButton(withTitle: "Cancel")
+        a.window.initialFirstResponder = f
+        guard a.runModal() == .alertFirstButtonReturn, !f.stringValue.isEmpty else { return }
+        store.shared.addManual(f.stringValue) { [weak self] id in if let id { self?.sourceList.select(.shared(id)) } }
+    }
+
+    @objc func copySelectionToLibrary(_ sender: Any?) {
+        let ids = activeSelection().compactMap(\.id).filter { $0 < 0 }
+        if ids.isEmpty { NSSound.beep() } else { store.shared.copyToLibrary(ids) }
+    }
     @objc func searchChanged() { trackList.searchText = searchField.stringValue }
     func setSearch(_ text: String) { searchField.stringValue = text; searchChanged() }
     @objc func focusSearch(_ sender: Any?) { window?.makeFirstResponder(searchField) }
-    @objc func playPause(_ sender: Any?) { player.togglePlayPause() }
+    @objc func playPause(_ sender: Any?) { if RadioPlayer.shared.isActive { RadioPlayer.shared.toggle() } else { player.togglePlayPause() } }
     @objc func nextTrack(_ sender: Any?) { player.next() }
     @objc func previousTrack(_ sender: Any?) { player.previous() }
     @objc func toggleShuffle(_ sender: Any?) { player.shuffle.toggle() }
@@ -525,6 +595,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSSplitV
     }
 
     func setViewModeForDemo(_ m: Int) { applyViewMode(m) }
+    var lcdTextForDemo: String { lcd.line1 + " | " + lcd.line2 }
 
     private func showLibraryView() {
         switch viewMode {
@@ -605,6 +676,14 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSSplitV
     func trackMenu(for tracks: [Track]) -> NSMenu {
         let m = NSMenu()
         func add(_ title: String, _ sel: Selector) { m.addItem(withTitle: title, action: sel, keyEquivalent: "").target = self }
+        if tracks.contains(where: { ($0.id ?? 0) < 0 }) {   // songs of a shared library: play or copy only
+            add("Play", #selector(playSelection(_:)))
+            add("Play Next", #selector(playSelectionNext(_:)))
+            add("Add to Up Next", #selector(addSelectionToUpNext(_:)))
+            m.addItem(.separator())
+            add("Copy to Library", #selector(copySelectionToLibrary(_:)))
+            return m
+        }
         add("Play", #selector(playSelection(_:)))
         add("Play Next", #selector(playSelectionNext(_:)))
         add("Add to Up Next", #selector(addSelectionToUpNext(_:)))
@@ -728,6 +807,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSSplitV
         case #selector(setViewMode(_:)):
             item.state = item.tag == viewMode ? .on : .off
             return showingTracks
+        case #selector(copySelectionToLibrary(_:)):
+            return showingTracks && activeSelection().contains { ($0.id ?? 0) < 0 }
         case #selector(toggleColumnBrowser(_:)):
             item.state = columnBrowserVisible ? .on : .off
             return showingTracks
@@ -761,7 +842,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSSplitV
         lookupWindow.start(sel)
     }
 
-    lazy var settingsWindow = SettingsWindowController()
+    lazy var settingsWindow = SettingsWindowController(store: store)
     @objc func showSettings(_ sender: Any?) { settingsWindow.showWindow(nil) }
 
     /// Fingerprints the selected files, identifies them with AcoustID, groups them into albums,

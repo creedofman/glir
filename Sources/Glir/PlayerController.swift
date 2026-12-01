@@ -288,6 +288,7 @@ final class PlayerController: NSObject {
 
     private func playable(_ id: Int64) -> Bool {
         guard let t = store.tracksById[id], t.enabled else { return false }
+        if id < 0 { return store.shared.library(forTrackId: id)?.state == .connected }   // shared songs are fetched when they start
         return FileManager.default.fileExists(atPath: store.url(for: t).path)
     }
 
@@ -330,6 +331,20 @@ final class PlayerController: NSObject {
 
     /// Starts a song from the beginning (or from an audiobook's bookmark).
     private func begin(_ id0: Int64, source src0: Source, queueIndex qi0: Int, countSkip: Bool, pushHistory: Bool = true) {
+        // A song from a shared library plays from a downloaded copy: fetch it first, then start.
+        if id0 < 0, let rt = store.tracksById[id0], !store.shared.isCached(rt) {
+            fetchToken += 1
+            let token = fetchToken
+            NotificationCenter.default.post(name: .sharedStatus, object: nil, userInfo: ["text": "Downloading “\(rt.title)”…"])
+            store.shared.fetch(rt) { [weak self] ok in
+                guard let self, token == self.fetchToken else { return }
+                NotificationCenter.default.post(name: .sharedStatus, object: nil, userInfo: ["text": ""])
+                if ok { self.begin(id0, source: src0, queueIndex: qi0, countSkip: countSkip, pushHistory: pushHistory) }
+                else { NSSound.beep() }
+            }
+            return
+        }
+        fetchToken += 1
         var id = id0, source = src0, qi = qi0
         var stream: AudioStream?
         var tries = 0
@@ -356,7 +371,17 @@ final class PlayerController: NSObject {
         if !(t.remembersPosition && startSec > 0) { startSec = PlaybackOptions.range(start: t.startTime, stop: nil, duration: t.duration).start }
         launch(slot, at: startSec, play: true)
         stateChanged()
+        prefetchRemote()
     }
+
+    /// Shared songs: downloads the next few so the following song starts without waiting.
+    private func prefetchRemote() {
+        var ids = Array(upNext.ids.prefix(2))
+        if index >= 0 { ids += queue.dropFirst(index + 1).prefix(2) }
+        ids = ids.filter { $0 < 0 }
+        if !ids.isEmpty { store.shared.prefetch(ids) }
+    }
+    private var fetchToken = 0
 
     /// Re-decodes the current song from `seconds` (seek, or the pending next song changed).
     private func restart(id: Int64, at seconds: Double) {
@@ -573,6 +598,7 @@ final class PlayerController: NSObject {
         applyRate()
         applyEQ()
         stateChanged()
+        prefetchRemote()
     }
 
     private func finishPlaylist() {

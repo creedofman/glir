@@ -42,7 +42,12 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>NSPrincipalClass</key><string>NSApplication</string>
   <key>NSAppleScriptEnabled</key><true/>
   <key>OSAScriptingDefinition</key><string>Glir.sdef</string>
+  <key>NSLocalNetworkUsageDescription</key><string>Glir shares your library with other Macs on your local network and plays libraries they share.</string>
+  <key>NSBonjourServices</key><array><string>_glir._tcp</string></array>
   <key>NSAppTransportSecurity</key><dict>
+    <key>NSAllowsLocalNetworking</key><true/>
+    <key>NSAllowsArbitraryLoadsForMedia</key><true/>
+    <key>NSAllowsArbitraryLoads</key><true/>
     <key>NSExceptionDomains</key><dict>
       <key>accuraterip.com</key><dict>
         <key>NSIncludesSubdomains</key><true/>

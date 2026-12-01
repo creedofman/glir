@@ -56,6 +56,8 @@ final class ArtworkCache {
         return q
     }()
     var urlFor: ((Track) -> URL)?
+    /// Cover art of songs from shared libraries (loaded over the network, off the main thread).
+    nonisolated(unsafe) static var remoteArtwork: ((Track) -> Data?)?
 
     private init() {
         NotificationCenter.default.addObserver(forName: .libraryChanged, object: nil, queue: .main) { [weak self] _ in
@@ -99,7 +101,10 @@ final class ArtworkCache {
                let m = attrs[.modificationDate] as? Date, m >= stamp {
                 data = try? Data(contentsOf: disk)
             }
-            if data == nil, let full = ArtworkReader.artwork(url) {
+            if data == nil, source.id ?? 0 < 0, let remote = Self.remoteArtwork?(source) {
+                data = ArtworkResizer.deviceJPEG(remote, maxPixels: Int(Self.size)) ?? remote
+            }
+            if data == nil, source.id ?? 0 >= 0, let full = ArtworkReader.artwork(url) {
                 data = ArtworkResizer.deviceJPEG(full, maxPixels: Int(Self.size)) ?? full
                 try? FileManager.default.createDirectory(at: Self.diskFolder, withIntermediateDirectories: true)
                 try? data?.write(to: disk)

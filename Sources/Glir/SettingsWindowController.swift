@@ -19,7 +19,11 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
     private let notifyStatus = NSTextField(wrappingLabelWithString: "")
     private let toolStatus = NSTextField(wrappingLabelWithString: "")
 
-    init() {
+    private let store: LibraryStore
+    private let sharing = SharingSettingsPane()
+
+    init(store: LibraryStore) {
+        self.store = store
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 800),
                          styleMask: [.titled, .closable], backing: .buffered, defer: false)
         w.title = "Glir Settings"
@@ -114,7 +118,14 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
             grid.trailingAnchor.constraint(lessThanOrEqualTo: root.trailingAnchor, constant: -20),
             grid.bottomAnchor.constraint(lessThanOrEqualTo: root.bottomAnchor, constant: -20),
         ])
-        window!.contentView = root
+        let tabs = NSTabView()
+        let general = NSTabViewItem(identifier: "general"); general.label = "General"; general.view = root
+        let share = NSTabViewItem(identifier: "sharing"); share.label = "Sharing"
+        sharing.store = store
+        share.view = sharing.build()
+        tabs.addTabViewItem(general); tabs.addTabViewItem(share)
+        window!.contentView = tabs
+        if ProcessInfo.processInfo.environment["GLIR_SETTINGS_TAB"] == "sharing" { tabs.selectTabViewItem(share) }
         load()
     }
 
@@ -140,6 +151,7 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
 
     override func showWindow(_ sender: Any?) {
         load()
+        sharing.load()
         if window?.isVisible != true { window?.center() }
         super.showWindow(sender)
     }
@@ -186,5 +198,161 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
 
     @objc private func openKeyPage() {
         NSWorkspace.shared.open(URL(string: "https://acoustid.org/new-application")!)
+    }
+}
+
+/// Settings ▸ Sharing: library sharing on the local network, and the web remote.
+@MainActor
+final class SharingSettingsPane: NSObject, NSTextFieldDelegate {
+    var store: LibraryStore!
+    private let enable = NSButton(checkboxWithTitle: "Share my library on my local network", target: nil, action: nil)
+    private let nameField = NSTextField(string: "")
+    private let passField = NSTextField(string: "")
+    private let scopeAll = NSButton(radioButtonWithTitle: "Entire library", target: nil, action: nil)
+    private let scopeSome = NSButton(radioButtonWithTitle: "Selected playlists:", target: nil, action: nil)
+    private let listStack = NSStackView()
+    private let status = NSTextField(wrappingLabelWithString: "")
+    private let remote = NSButton(checkboxWithTitle: "Allow remote control from web page", target: nil, action: nil)
+    private let urlLabel = NSTextField(wrappingLabelWithString: "")
+    private let qr = NSImageView()
+    private var boxes: [NSButton] = []
+
+    private func note(_ s: String) -> NSTextField {
+        let l = NSTextField(wrappingLabelWithString: s)
+        l.font = .systemFont(ofSize: 11); l.textColor = .secondaryLabelColor
+        return l
+    }
+    private func heading(_ s: String) -> NSTextField {
+        let l = NSTextField(labelWithString: s); l.font = .boldSystemFont(ofSize: 12); return l
+    }
+
+    func build() -> NSView {
+        enable.target = self; enable.action = #selector(changed)
+        remote.target = self; remote.action = #selector(remoteToggled)
+        scopeAll.target = self; scopeAll.action = #selector(changed)
+        scopeSome.target = self; scopeSome.action = #selector(changed)
+        for f in [nameField, passField] {
+            f.delegate = self
+            f.widthAnchor.constraint(equalToConstant: 260).isActive = true
+        }
+        passField.placeholderString = "No password"
+        status.font = .systemFont(ofSize: 11)
+        urlLabel.isSelectable = true
+        urlLabel.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
+        qr.imageScaling = .scaleProportionallyUpOrDown
+        qr.widthAnchor.constraint(equalToConstant: 140).isActive = true
+        qr.heightAnchor.constraint(equalToConstant: 140).isActive = true
+        listStack.orientation = .vertical; listStack.alignment = .leading; listStack.spacing = 2
+        let scroll = NSScrollView()
+        scroll.documentView = listStack
+        scroll.hasVerticalScroller = true
+        scroll.borderType = .bezelBorder
+        scroll.heightAnchor.constraint(equalToConstant: 110).isActive = true
+        scroll.widthAnchor.constraint(equalToConstant: 300).isActive = true
+        listStack.translatesAutoresizingMaskIntoConstraints = false
+
+        let grid = NSGridView(views: [
+            [heading("Library Sharing"), NSGridCell.emptyContentView],
+            [NSGridCell.emptyContentView, enable],
+            [NSGridCell.emptyContentView, note("Other copies of Glir on this network can browse and play your library, and copy songs from it. Nothing is shared until you turn this on, and only on your local network (never the internet).")],
+            [NSTextField(labelWithString: "Shared name:"), nameField],
+            [NSTextField(labelWithString: "Password:"), passField],
+            [NSGridCell.emptyContentView, note("Optional for sharing. Anyone who knows it can listen to the shared songs; leave it empty to share without a password.")],
+            [NSTextField(labelWithString: "Share:"), scopeAll],
+            [NSGridCell.emptyContentView, scopeSome],
+            [NSGridCell.emptyContentView, scroll],
+            [NSGridCell.emptyContentView, status],
+            [heading("Web Remote"), NSGridCell.emptyContentView],
+            [NSGridCell.emptyContentView, remote],
+            [NSGridCell.emptyContentView, note("Control playback from a phone or tablet on the same network: play/pause, next/previous, volume, search, Up Next. Requires a password (a PIN is made for you if the password is empty). Off by default.")],
+            [NSGridCell.emptyContentView, urlLabel],
+            [NSGridCell.emptyContentView, qr],
+            [NSGridCell.emptyContentView, note("The first time sharing starts, macOS may ask whether Glir may accept incoming network connections. Choose Allow so other Macs can reach it.")],
+        ])
+        grid.rowSpacing = 8
+        grid.column(at: 0).xPlacement = .trailing
+        for r in [0, 10] { grid.cell(atColumnIndex: 0, rowIndex: r).xPlacement = .leading; grid.row(at: r).topPadding = r == 0 ? 0 : 12 }
+        for r in [2, 5, 12, 15] { grid.cell(atColumnIndex: 1, rowIndex: r).contentView?.widthAnchor.constraint(equalToConstant: 360).isActive = true }
+        grid.translatesAutoresizingMaskIntoConstraints = false
+        let root = NSView()
+        root.addSubview(grid)
+        NSLayoutConstraint.activate([
+            grid.topAnchor.constraint(equalTo: root.topAnchor, constant: 20),
+            grid.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 20),
+            grid.trailingAnchor.constraint(lessThanOrEqualTo: root.trailingAnchor, constant: -20),
+        ])
+        NotificationCenter.default.addObserver(self, selector: #selector(refreshStatus), name: .sharingChanged, object: nil)
+        load()
+        return root
+    }
+
+    func load() {
+        enable.state = SharePrefs.enabled ? .on : .off
+        nameField.stringValue = SharePrefs.name
+        passField.stringValue = SharePrefs.password
+        scopeAll.state = SharePrefs.wholeLibrary ? .on : .off
+        scopeSome.state = SharePrefs.wholeLibrary ? .off : .on
+        remote.state = SharePrefs.remoteEnabled ? .on : .off
+        listStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        boxes = []
+        let chosen = SharePrefs.playlistIDs
+        for p in store.playlists where !p.isFolder {
+            let b = NSButton(checkboxWithTitle: p.name, target: self, action: #selector(changed))
+            b.tag = Int(p.id!)
+            b.state = chosen.contains(p.id!) ? .on : .off
+            b.font = .systemFont(ofSize: 11)
+            boxes.append(b); listStack.addArrangedSubview(b)
+        }
+        if boxes.isEmpty { listStack.addArrangedSubview(note("No playlists yet.")) }
+        refreshStatus()
+    }
+
+    @objc private func changed() {
+        SharePrefs.enabled = enable.state == .on
+        SharePrefs.name = nameField.stringValue.trimmingCharacters(in: .whitespaces)
+        SharePrefs.password = passField.stringValue
+        SharePrefs.wholeLibrary = scopeAll.state == .on
+        scopeSome.state = scopeAll.state == .on ? .off : .on
+        SharePrefs.playlistIDs = Set(boxes.filter { $0.state == .on }.map { Int64($0.tag) })
+        boxes.forEach { $0.isEnabled = scopeAll.state != .on }
+        if SharePrefs.password.isEmpty, SharePrefs.remoteEnabled { SharePrefs.remoteEnabled = false; remote.state = .off }
+        store.sharing.apply()
+        refreshStatus()
+    }
+
+    @objc private func remoteToggled() {
+        if remote.state == .on, passField.stringValue.isEmpty {
+            passField.stringValue = ShareAuth.generatePIN()   // the remote is never open
+        }
+        SharePrefs.remoteEnabled = remote.state == .on
+        changed()
+    }
+
+    func controlTextDidChange(_ obj: Notification) { changed() }
+
+    @objc private func refreshStatus() {
+        let m = store.sharing
+        status.stringValue = m.statusText
+        status.textColor = SharePrefs.enabled ? .labelColor : .secondaryLabelColor
+        boxes.forEach { $0.isEnabled = scopeAll.state != .on }
+        if let u = m.remoteURL {
+            urlLabel.stringValue = "\(u.absoluteString)\nPIN / password: \(SharePrefs.password)"
+            qr.image = m.remoteURLWithPIN.flatMap { Self.qrImage($0.absoluteString) }
+        } else {
+            urlLabel.stringValue = SharePrefs.remoteEnabled ? "Turn on sharing to get the address." : "The address and QR code appear here when the remote is on."
+            qr.image = nil
+        }
+    }
+
+    static func qrImage(_ s: String) -> NSImage? {
+        guard let f = CIFilter(name: "CIQRCodeGenerator") else { return nil }
+        f.setValue(Data(s.utf8), forKey: "inputMessage")
+        f.setValue("M", forKey: "inputCorrectionLevel")
+        guard let out = f.outputImage else { return nil }
+        let scaled = out.transformed(by: CGAffineTransform(scaleX: 8, y: 8))
+        let rep = NSCIImageRep(ciImage: scaled)
+        let img = NSImage(size: rep.size)
+        img.addRepresentation(rep)
+        return img
     }
 }
