@@ -214,6 +214,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         if env("GLIR_DEMO_ALBUMS") != nil { albumsTour(base); return }
         if env("GLIR_DEMO_MINI") != nil { miniTour(base); return }
         if env("GLIR_DEMO_M8") != nil { m8Tour(base); return }
+        if env("GLIR_DEMO_M9") != nil { m9Tour(base); return }
         if env("GLIR_DEMO_M5") != nil { m5Tour(base); return }
         if env("GLIR_DEMO_PODCASTS") != nil { podcastTour(base); return }
         if env("GLIR_DEMO_SHARE") != nil { shareTour(base); return }
@@ -1072,6 +1073,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             item("as Composers", #selector(MainWindowController.setViewMode(_:)), "8", [.command, .option], target: w).tagged(5),
             .separator(),
             item("Column Browser", #selector(MainWindowController.toggleColumnBrowser(_:)), "b", target: w),
+            item("Show Genius Sidebar", #selector(MainWindowController.toggleGeniusSidebar(_:)), "g", [.command, .control], target: w),
             .separator(),
             item("View Options…", #selector(MainWindowController.showViewOptions(_:)), "j", target: w),
             .separator(),
@@ -1107,6 +1109,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             item("Add to Up Next", #selector(MainWindowController.addSelectionToUpNext(_:)), "", target: w),
             item("Clear Up Next", #selector(MainWindowController.clearUpNext(_:)), "", target: w),
             item("Show Up Next", #selector(MainWindowController.showUpNext(_:)), "u", [.command, .option], target: w),
+            .separator(),
+            item("Start Genius", #selector(MainWindowController.startGenius(_:)), "g", [.command, .option], target: w),
+            item("Genius Uses Online Hints", #selector(MainWindowController.toggleGeniusOnlineHints(_:)), "", target: w),
             .separator(),
             item("Shuffle", #selector(MainWindowController.toggleShuffle(_:)), "s", [.command, .option], target: w),
             item("Repeat (Off / All / One)", #selector(MainWindowController.cycleRepeat(_:)), "r", [.command, .option], target: w),

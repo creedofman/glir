@@ -21,6 +21,15 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSSplitV
     private let listSplit = NSSplitView()
     private(set) var columnBrowserVisible = !LibraryPaths.isTestMode && UserDefaults.standard.bool(forKey: "columnBrowserVisible")
     private let contentHost = NSView()
+    private let contentWrapper = NSView()
+    private let geniusContainer = NSView()
+    private let geniusBar = GeniusBarView()
+    private lazy var relatedPanel = RelatedPanelController(store: store, player: player)
+    private var hostTrailingToWrapper: NSLayoutConstraint!, hostTrailingToPanel: NSLayoutConstraint!
+    private(set) var geniusSidebarVisible = !LibraryPaths.isTestMode && UserDefaults.standard.bool(forKey: "geniusSidebarVisible")
+    private var isGeniusSource: Bool { switch sourceList.selected { case .genius, .mix: return true; default: return false } }
+    /// The view mode actually in effect (Genius lists always show as songs).
+    private var effectiveViewMode: Int { isGeniusSource ? 0 : viewMode }
     private let viewSwitch = NSSegmentedControl()
     /// 0 = song list, 1 = album list, 2 = grid, 3 = artists, 4 = genres, 5 = composers
     private var viewMode = LibraryPaths.isTestMode ? 0 : UserDefaults.standard.integer(forKey: "viewMode")
@@ -143,7 +152,24 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSSplitV
         split.delegate = self
         split.translatesAutoresizingMaskIntoConstraints = false
         split.addArrangedSubview(sourceList.view)
-        split.addArrangedSubview(contentHost)
+        split.addArrangedSubview(contentWrapper)
+        contentHost.translatesAutoresizingMaskIntoConstraints = false
+        contentWrapper.addSubview(contentHost)
+        relatedPanel.view.translatesAutoresizingMaskIntoConstraints = false
+        contentWrapper.addSubview(relatedPanel.view)
+        hostTrailingToWrapper = contentHost.trailingAnchor.constraint(equalTo: contentWrapper.trailingAnchor)
+        hostTrailingToPanel = contentHost.trailingAnchor.constraint(equalTo: relatedPanel.view.leadingAnchor)
+        NSLayoutConstraint.activate([
+            contentHost.topAnchor.constraint(equalTo: contentWrapper.topAnchor),
+            contentHost.bottomAnchor.constraint(equalTo: contentWrapper.bottomAnchor),
+            contentHost.leadingAnchor.constraint(equalTo: contentWrapper.leadingAnchor),
+            relatedPanel.view.topAnchor.constraint(equalTo: contentWrapper.topAnchor),
+            relatedPanel.view.bottomAnchor.constraint(equalTo: contentWrapper.bottomAnchor),
+            relatedPanel.view.trailingAnchor.constraint(equalTo: contentWrapper.trailingAnchor),
+            relatedPanel.view.widthAnchor.constraint(equalToConstant: 230),
+        ])
+        relatedPanel.onClose = { [weak self] in self?.toggleGeniusSidebar(nil) }
+        applyGeniusSidebar()
         albumList.host = self
         albumGrid.host = self
         browseViews.forEach { $0.albumList.host = self }
@@ -223,7 +249,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSSplitV
             split.trailingAnchor.constraint(equalTo: frame.trailingAnchor, constant: -1),
             split.bottomAnchor.constraint(equalTo: frame.bottomAnchor, constant: -1),
             sourceList.view.widthAnchor.constraint(greaterThanOrEqualToConstant: 140),
-            contentHost.widthAnchor.constraint(greaterThanOrEqualToConstant: 400),
+            contentWrapper.widthAnchor.constraint(greaterThanOrEqualToConstant: 400),
 
             plus.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 12),
             plus.centerYAnchor.constraint(equalTo: root.bottomAnchor, constant: -19),
@@ -284,6 +310,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSSplitV
             show(podcastsView.view)
             podcastsView.reload()
             statusLabel.stringValue = podcastsView.statusText
+        case .genius, .mix:
+            showingTracks = true
+            viewSwitch.isEnabled = false
+            searchField.isEnabled = true
+            trackList.source = s
+            showLibraryView()
+            trackList.updateStatus()
         case .radioFavorites, .radioDirectory:
             showingTracks = false
             viewSwitch.isEnabled = false
@@ -324,6 +357,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSSplitV
             self.duplicatesSource = nil
             self.sourceSelected(s)
         }
+        wireGenius()
         sourceList.onEditSmart = { [weak self] id in self?.editSmartPlaylist(id) }
         trackList.onLocate = { [weak self] t in self?.housekeeping.locate(t) }
         duplicatesView.onDone = { [weak self] in
@@ -355,7 +389,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSSplitV
         ArtworkCache.shared.urlFor = { [weak self] t in self?.store.url(for: t) ?? URL(fileURLWithPath: "/") }
         player.queueProvider = { [weak self] in
             guard let self else { return nil }
-            switch self.viewMode {
+            switch self.effectiveViewMode {
             case 1: return self.albumList.currentQueue()
             case 2: return self.albumGrid.currentQueue()
             case 3...5: return self.browseViews[self.viewMode - 3].albumList.currentQueue()
@@ -595,9 +629,15 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSSplitV
     }
 
     func setViewModeForDemo(_ m: Int) { applyViewMode(m) }
+    var relatedItemsForDemo: [Track] { relatedPanel.items }
+    /// Tour helper: selects one song in the song list.
+    func activeSelectionForDemo(select id: Int64) {
+        if let row = trackList.displayedTracks.firstIndex(where: { $0.id == id }) { trackList.table.selectRowIndexes([row], byExtendingSelection: false) }
+    }
     var lcdTextForDemo: String { lcd.line1 + " | " + lcd.line2 }
 
     private func showLibraryView() {
+        if isGeniusSource { showGeniusContainer(); return }
         switch viewMode {
         case 1: albumList.show(trackList.displayedTracks); show(albumList.view)
         case 2: albumGrid.show(trackList.displayedTracks); show(albumGrid.view)
@@ -608,6 +648,118 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSSplitV
         default:
             if columnBrowserVisible { showListWithBrowser() } else { show(trackList.view) }
         }
+    }
+
+    private func showGeniusContainer() {
+        if trackList.view.superview !== geniusContainer {
+            geniusBar.translatesAutoresizingMaskIntoConstraints = false
+            trackList.view.translatesAutoresizingMaskIntoConstraints = false
+            geniusContainer.subviews.forEach { $0.removeFromSuperview() }
+            geniusContainer.addSubview(geniusBar)
+            geniusContainer.addSubview(trackList.view)
+            NSLayoutConstraint.activate([
+                geniusBar.topAnchor.constraint(equalTo: geniusContainer.topAnchor),
+                geniusBar.leadingAnchor.constraint(equalTo: geniusContainer.leadingAnchor),
+                geniusBar.trailingAnchor.constraint(equalTo: geniusContainer.trailingAnchor),
+                trackList.view.topAnchor.constraint(equalTo: geniusBar.bottomAnchor),
+                trackList.view.bottomAnchor.constraint(equalTo: geniusContainer.bottomAnchor),
+                trackList.view.leadingAnchor.constraint(equalTo: geniusContainer.leadingAnchor),
+                trackList.view.trailingAnchor.constraint(equalTo: geniusContainer.trailingAnchor),
+            ])
+        }
+        show(geniusContainer)
+        refreshGeniusBar()
+    }
+
+    private func refreshGeniusBar() {
+        let g = store.genius
+        switch sourceList.selected {
+        case .genius:
+            if let seed = g.seedTrack, let st = g.state {
+                geniusBar.configure(mode: .genius, title: "Genius: \(seed.title)",
+                                    subtitle: "\(seed.artist.isEmpty ? "Unknown Artist" : seed.artist) · \(st.trackIds.count) similar songs from your library",
+                                    count: st.count, hasSongs: !st.trackIds.isEmpty)
+            } else {
+                geniusBar.configure(mode: .genius, title: "Genius",
+                                    subtitle: "Select a song and choose Start Genius (⌥⌘G) to build a playlist of similar songs.",
+                                    count: nil, hasSongs: false)
+            }
+        case .mix(let k):
+            if let m = g.mix(k) {
+                geniusBar.configure(mode: .mix, title: m.title,
+                                    subtitle: "\(m.trackIds.count) of \(m.available) songs · Regenerate for a different selection",
+                                    count: nil, hasSongs: !m.trackIds.isEmpty)
+            }
+        default: break
+        }
+    }
+
+    private func wireGenius() {
+        let g = store.genius
+        geniusBar.onRefresh = { [weak self] in
+            guard let self else { return }
+            if case .mix = self.sourceList.selected { g.regenerateMixes() } else { g.refresh() }
+        }
+        geniusBar.onSize = { g.setCount($0) }
+        geniusBar.onPlay = { [weak self] in self?.playGenerated(shuffle: false) }
+        geniusBar.onShuffle = { [weak self] in self?.playGenerated(shuffle: true) }
+        geniusBar.onSave = { [weak self] in self?.saveGeneratedAsPlaylist() }
+        sourceList.onGeniusSave = { [weak self] in self?.sourceList.select(.genius); self?.saveGeneratedAsPlaylist() }
+        sourceList.onMixPlay = { [weak self] k, sh in self?.sourceList.select(.mix(k)); self?.playGenerated(shuffle: sh) }
+        trackList.onStartGenius = { [weak self] in self?.startGenius(nil) }
+        NotificationCenter.default.addObserver(forName: .geniusChanged, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { if let self, self.isGeniusSource { self.refreshGeniusBar() } }
+        }
+    }
+
+    private func generatedTracks() -> [Track] {
+        switch sourceList.selected {
+        case .genius: return store.genius.tracks
+        case .mix(let k): return store.genius.mixTracks(k)
+        default: return []
+        }
+    }
+
+    func playGenerated(shuffle: Bool) {
+        let ids = generatedTracks().compactMap(\.id)
+        guard !ids.isEmpty else { return }
+        player.shuffle = shuffle
+        player.play(queue: ids, startAt: shuffle ? Int.random(in: 0..<ids.count) : 0)
+    }
+
+    func saveGeneratedAsPlaylist() {
+        let ids = generatedTracks().compactMap(\.id)
+        guard !ids.isEmpty else { return }
+        let name: String
+        switch sourceList.selected {
+        case .mix(let k): name = store.genius.mix(k)?.title ?? "Genius Mix"
+        default: name = store.genius.geniusTitle
+        }
+        if let p = store.genius.saveAsPlaylist(name: name, ids: ids), let id = p.id { sourceList.select(.playlist(id)) }
+    }
+
+    /// Genius ▸ Start Genius (⌥⌘G): a playlist of library songs similar to the selected (or playing) one.
+    @objc func startGenius(_ sender: Any?) {
+        var seed = activeSelection().first(where: { ($0.id ?? 0) > 0 && Similarity.eligible($0) })
+        if seed == nil { seed = player.currentTrack.flatMap { Similarity.eligible($0) ? $0 : nil } }
+        guard let seed else { NSSound.beep(); return }
+        store.genius.start(seed: seed)
+        sourceList.select(.genius)
+    }
+
+    @objc func toggleGeniusSidebar(_ sender: Any?) {
+        geniusSidebarVisible.toggle()
+        if !LibraryPaths.isTestMode { UserDefaults.standard.set(geniusSidebarVisible, forKey: "geniusSidebarVisible") }
+        applyGeniusSidebar()
+    }
+
+    @objc func toggleGeniusOnlineHints(_ sender: Any?) { store.genius.onlineHints.toggle() }
+
+    private func applyGeniusSidebar() {
+        relatedPanel.view.isHidden = !geniusSidebarVisible
+        hostTrailingToWrapper.isActive = !geniusSidebarVisible
+        hostTrailingToPanel.isActive = geniusSidebarVisible
+        if geniusSidebarVisible { relatedPanel.update(force: true) }
     }
 
     private func showListWithBrowser() {
@@ -629,7 +781,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSSplitV
     }
 
     @objc func toggleColumnBrowser(_ sender: Any?) {
-        guard showingTracks else { NSSound.beep(); return }
+        guard showingTracks, !isGeniusSource else { NSSound.beep(); return }
         columnBrowserVisible.toggle()
         if !LibraryPaths.isTestMode { UserDefaults.standard.set(columnBrowserVisible, forKey: "columnBrowserVisible") }
         if columnBrowserVisible {
@@ -662,7 +814,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSSplitV
 
     /// The selected songs in whichever view is showing.
     func activeSelection() -> [Track] {
-        switch viewMode {
+        switch effectiveViewMode {
         case 1: return albumList.selectedTracks()
         case 2: return albumGrid.selectedTracks()
         case 3...5: return browseViews[viewMode - 3].albumList.selectedTracks()
@@ -687,6 +839,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSSplitV
         add("Play", #selector(playSelection(_:)))
         add("Play Next", #selector(playSelectionNext(_:)))
         add("Add to Up Next", #selector(addSelectionToUpNext(_:)))
+        m.addItem(.separator())
+        add("Start Genius", #selector(startGenius(_:)))
         m.addItem(.separator())
         add("Get Info", #selector(getInfo(_:)))
         add("Look Up Online…", #selector(lookUpOnline(_:)))
@@ -806,7 +960,15 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSSplitV
         switch item.action {
         case #selector(setViewMode(_:)):
             item.state = item.tag == viewMode ? .on : .off
-            return showingTracks
+            return showingTracks && !isGeniusSource
+        case #selector(startGenius(_:)):
+            return showingTracks && (activeSelection().contains { Similarity.eligible($0) } || player.currentTrack.map(Similarity.eligible) == true)
+        case #selector(toggleGeniusSidebar(_:)):
+            item.title = geniusSidebarVisible ? "Hide Genius Sidebar" : "Show Genius Sidebar"
+            return true
+        case #selector(toggleGeniusOnlineHints(_:)):
+            item.state = store.genius.onlineHints ? .on : .off
+            return true
         case #selector(copySelectionToLibrary(_:)):
             return showingTracks && activeSelection().contains { ($0.id ?? 0) < 0 }
         case #selector(toggleColumnBrowser(_:)):
@@ -960,7 +1122,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSSplitV
         let side = min(360, max(140, sourceList.view.frame.width))
         let h = splitView.bounds.height, div = splitView.dividerThickness
         sourceList.view.frame = NSRect(x: 0, y: 0, width: side, height: h)
-        contentHost.frame = NSRect(x: side + div, y: 0, width: max(0, splitView.bounds.width - side - div), height: h)
+        contentWrapper.frame = NSRect(x: side + div, y: 0, width: max(0, splitView.bounds.width - side - div), height: h)
     }
     func splitView(_ splitView: NSSplitView, constrainMinCoordinate p: CGFloat, ofSubviewAt i: Int) -> CGFloat { 140 }
     func splitView(_ splitView: NSSplitView, constrainMaxCoordinate p: CGFloat, ofSubviewAt i: Int) -> CGFloat { 360 }

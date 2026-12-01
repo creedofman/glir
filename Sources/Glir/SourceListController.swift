@@ -11,6 +11,8 @@ enum Source: Equatable {
     case shared(String)
     case radioFavorites
     case radioDirectory
+    case genius
+    case mix(String)
 }
 
 extension NSPasteboard.PasteboardType {
@@ -19,7 +21,7 @@ extension NSPasteboard.PasteboardType {
 }
 
 final class SourceNode: NSObject {
-    enum Kind: Equatable { case header, library, audiobooks, podcasts, playlist(Int64), device(URL), cd(URL), shared(String), radioFavorites, radioDirectory }
+    enum Kind: Equatable { case header, library, audiobooks, podcasts, playlist(Int64), device(URL), cd(URL), shared(String), radioFavorites, radioDirectory, genius, mix(String) }
     let kind: Kind
     var title: String
     var children: [SourceNode] = []
@@ -61,8 +63,10 @@ final class SourceListController: NSViewController, NSOutlineViewDataSource, NSO
     private let devicesHeader = SourceNode(.header, "DEVICES")
     private let sharedHeader = SourceNode(.header, "SHARED")
     private let radioHeader = SourceNode(.header, "RADIO")
+    private let geniusHeader = SourceNode(.header, "GENIUS")
+    private let geniusNode = SourceNode(.genius, "Genius")
     private var roots: [SourceNode] {
-        var r = [libraryHeader, radioHeader]
+        var r = [libraryHeader, geniusHeader, radioHeader]
         if !sharedHeader.children.isEmpty { r.append(sharedHeader) }
         if !devicesHeader.children.isEmpty { r.append(devicesHeader) }
         r.append(playlistsHeader)
@@ -80,6 +84,7 @@ final class SourceListController: NSViewController, NSOutlineViewDataSource, NSO
         self.cds = cds
         super.init(nibName: nil, bundle: nil)
         libraryHeader.children = [musicNode, audiobooksNode, podcastsNode]
+        geniusHeader.children = [geniusNode]
         radioHeader.children = [SourceNode(.radioFavorites, "Favorites"), SourceNode(.radioDirectory, "Station Directory")]
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -112,6 +117,8 @@ final class SourceListController: NSViewController, NSOutlineViewDataSource, NSO
         scroll.documentView = outline
         view = scroll
         NotificationCenter.default.addObserver(self, selector: #selector(playlistsChanged(_:)), name: .playlistsChanged, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(geniusChanged), name: .geniusChanged, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(geniusChanged), name: .libraryChanged, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(devicesChanged(_:)), name: .devicesChanged, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(cdsChanged), name: .cdsChanged, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(cdUpdated(_:)), name: .cdUpdated, object: nil)
@@ -124,6 +131,13 @@ final class SourceListController: NSViewController, NSOutlineViewDataSource, NSO
     @objc private func playlistsChanged(_ n: Notification) {
         if n.userInfo?["contents"] != nil { return }   // membership change only
         rebuild()
+    }
+
+    /// Mixes appeared, vanished or were regenerated.
+    @objc private func geniusChanged() {
+        let mixes = store.genius.mixes
+        let have = geniusHeader.children.compactMap { n -> String? in if case .mix(let k) = n.kind { return k + "|" + n.title } else { return nil } }
+        if have != mixes.map({ $0.id + "|" + $0.title }) { rebuild() }
     }
 
     @objc private func devicesChanged(_ n: Notification) {
@@ -169,6 +183,7 @@ final class SourceListController: NSViewController, NSOutlineViewDataSource, NSO
         }
         rebuilding = true
         defer { rebuilding = false }
+        geniusHeader.children = [geniusNode] + store.genius.mixes.map { SourceNode(.mix($0.id), $0.title) }
         sharedHeader.children = store.shared.libraries.map { SourceNode(.shared($0.id), $0.name) }
         playlistsHeader.children = nodes(nil)
         devicesHeader.children = cds.orderedVolumes.compactMap { url in cds.session(url).map { SourceNode(.cd(url), cdTitle($0)) } }
@@ -182,6 +197,7 @@ final class SourceListController: NSViewController, NSOutlineViewDataSource, NSO
         case .device(let url) where devices.device(at: url) == nil: select(.library)
         case .cd(let url) where cds.session(url) == nil: select(.library)
         case .shared(let id) where store.shared.library(id) == nil: select(.library)
+        case .mix(let k) where store.genius.mix(k) == nil: select(.genius)
         default: select(selected, notify: false)
         }
     }
@@ -226,6 +242,8 @@ final class SourceListController: NSViewController, NSOutlineViewDataSource, NSO
             case .shared(let id): return sharedHeader.children.first { $0.kind == .shared(id) }
             case .radioFavorites: return radioHeader.children.first { $0.kind == .radioFavorites }
             case .radioDirectory: return radioHeader.children.first { $0.kind == .radioDirectory }
+            case .genius: return geniusNode
+            case .mix(let k): return geniusHeader.children.first { $0.kind == .mix(k) }
             }
         }()
         guard let node else { return }
@@ -295,6 +313,8 @@ final class SourceListController: NSViewController, NSOutlineViewDataSource, NSO
         if case .cd = node.kind { symbol = "opticaldisc" }
         if node.kind == .audiobooks { symbol = "book.closed" }
         if node.kind == .podcasts { symbol = "dot.radiowaves.left.and.right" }
+        if node.kind == .genius { symbol = NSImage(systemSymbolName: "wand.and.stars", accessibilityDescription: nil) != nil ? "wand.and.stars" : "sparkles" }
+        if case .mix = node.kind { symbol = "sparkles" }
         if node.kind == .radioFavorites { symbol = "star" }
         if node.kind == .radioDirectory { symbol = "antenna.radiowaves.left.and.right" }
         if case .shared(let sid) = node.kind {
@@ -376,6 +396,8 @@ final class SourceListController: NSViewController, NSOutlineViewDataSource, NSO
         case .shared(let id): selected = .shared(id)
         case .radioFavorites: selected = .radioFavorites
         case .radioDirectory: selected = .radioDirectory
+        case .genius: selected = .genius
+        case .mix(let k): selected = .mix(k)
         case .header: return
         }
         onSelect?(selected)
@@ -424,6 +446,16 @@ final class SourceListController: NSViewController, NSOutlineViewDataSource, NSO
             if node.isSmart { menu.addItem(withTitle: "Edit Smart Playlist…", action: #selector(editSmartMenu), keyEquivalent: "").target = self }
             menu.addItem(withTitle: "Rename", action: #selector(renameClicked), keyEquivalent: "").target = self
             menu.addItem(withTitle: node.isFolder ? "Delete Folder" : "Delete Playlist", action: #selector(deleteClicked), keyEquivalent: "").target = self
+        case .genius:
+            menu.addItem(withTitle: "Refresh", action: #selector(geniusRefreshMenu), keyEquivalent: "").target = self
+            menu.addItem(withTitle: "Save as Playlist…", action: #selector(geniusSaveMenu), keyEquivalent: "").target = self
+        case .mix(let k):
+            let play = menu.addItem(withTitle: "Play", action: #selector(mixPlayMenu(_:)), keyEquivalent: "")
+            play.target = self; play.representedObject = (k, false)
+            let sh = menu.addItem(withTitle: "Shuffle", action: #selector(mixPlayMenu(_:)), keyEquivalent: "")
+            sh.target = self; sh.representedObject = (k, true)
+            menu.addItem(.separator())
+            menu.addItem(withTitle: "Regenerate Mixes", action: #selector(mixRegenerateMenu), keyEquivalent: "").target = self
         case .cd(let url):
             let imp = menu.addItem(withTitle: "Import CD", action: #selector(importCDMenu(_:)), keyEquivalent: "")
             imp.target = self
@@ -454,6 +486,13 @@ final class SourceListController: NSViewController, NSOutlineViewDataSource, NSO
         default: break
         }
     }
+
+    var onGeniusSave: (() -> Void)?
+    var onMixPlay: ((String, Bool) -> Void)?
+    @objc private func geniusRefreshMenu() { store.genius.refresh() }
+    @objc private func geniusSaveMenu() { onGeniusSave?() }
+    @objc private func mixPlayMenu(_ item: NSMenuItem) { if let (k, sh) = item.representedObject as? (String, Bool) { onMixPlay?(k, sh) } }
+    @objc private func mixRegenerateMenu() { store.genius.regenerateMixes() }
 
     @objc private func sharedConnectMenu(_ item: NSMenuItem) {
         guard let id = item.representedObject as? String else { return }
@@ -541,7 +580,7 @@ final class SourceListController: NSViewController, NSOutlineViewDataSource, NSO
             if hasTracks, droppedTrackIds(info.draggingPasteboard).contains(where: { $0 < 0 }) { return [] }
             o.setDropItem(node, dropChildIndex: NSOutlineViewDropOnItemIndex)
             return .copy
-        case .shared, .radioFavorites, .radioDirectory: return []
+        case .shared, .radioFavorites, .radioDirectory, .genius, .mix: return []
         case .playlist:
             guard !node.isFolder, !node.isSmart else { return [] }   // only hand-made playlists take songs
             o.setDropItem(node, dropChildIndex: NSOutlineViewDropOnItemIndex)
@@ -596,7 +635,7 @@ final class SourceListController: NSViewController, NSOutlineViewDataSource, NSO
             }
             if !urls.isEmpty { store.importURLs(urls, kind: .audiobook); return true }
             return false
-        case .shared, .radioFavorites, .radioDirectory: return false
+        case .shared, .radioFavorites, .radioDirectory, .genius, .mix: return false
         case .playlist(let id): target = id
         case .header: target = store.createPlaylist(name: "untitled playlist")?.id
         case .library: break

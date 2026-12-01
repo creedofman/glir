@@ -49,6 +49,7 @@ final class TrackListController: NSViewController, NSTableViewDataSource, NSTabl
     /// Called after every reload with the filtered, sorted list (drives the album views).
     var onDisplayedChange: (([Track]) -> Void)?
     var onGetArtwork: (() -> Void)?
+    var onStartGenius: (() -> Void)?
     /// Asked to locate a song whose file is missing (double-click, Return, context menu).
     var onLocate: ((Track) -> Void)?
 
@@ -71,7 +72,9 @@ final class TrackListController: NSViewController, NSTableViewDataSource, NSTabl
     private var applyingSort = false
     private var applyingOptions = false
     private(set) var grouping: ViewOptions.Grouping = .none
-    private var isPlaylist: Bool { if case .playlist = source { return true } else { return false } }
+    private var isPlaylist: Bool { if case .playlist = source { return true } else { return isGenerated } }
+    /// Genius playlist and mixes: computed lists, kept in their own order.
+    private var isGenerated: Bool { switch source { case .genius, .mix: return true; default: return false } }
     /// Playlists whose order the user controls (not smart lists or folders).
     private var isManualPlaylist: Bool {
         if case .playlist(let id) = source, let p = store.playlist(id) { return !p.isFolder && !p.isSmart }
@@ -86,6 +89,8 @@ final class TrackListController: NSViewController, NSTableViewDataSource, NSTabl
         case .audiobooks: return "audiobooks"
         case .playlist(let id): return ViewOptionsStore.sourceKey(playlist: id)
         case .shared(let id): return "shared-" + id
+        case .genius: return "genius"
+        case .mix: return "genius-mix"
         case .device, .cd, .podcasts, .radioFavorites, .radioDirectory: return "other"
         }
     }
@@ -224,6 +229,7 @@ final class TrackListController: NSViewController, NSTableViewDataSource, NSTabl
 
         let nc = NotificationCenter.default
         nc.addObserver(self, selector: #selector(libraryChanged), name: .libraryChanged, object: nil)
+        nc.addObserver(self, selector: #selector(geniusChanged), name: .geniusChanged, object: nil)
         nc.addObserver(self, selector: #selector(playlistsChanged(_:)), name: .playlistsChanged, object: nil)
         nc.addObserver(self, selector: #selector(playerChanged), name: .playerStateChanged, object: nil)
         nc.addObserver(self, selector: #selector(playerChanged), name: .missingChanged, object: nil)
@@ -233,6 +239,7 @@ final class TrackListController: NSViewController, NSTableViewDataSource, NSTabl
     // MARK: Data
 
     @objc private func libraryChanged() { reload(keepSelection: true) }
+    @objc private func geniusChanged() { if isGenerated { reload(keepSelection: false) } }
     @objc private func playlistsChanged(_ n: Notification) {
         if case .playlist = source, n.userInfo?["contents"] != nil { reload(keepSelection: true) }
     }
@@ -249,6 +256,8 @@ final class TrackListController: NSViewController, NSTableViewDataSource, NSTabl
         case .audiobooks: list = store.tracks.filter(\.isAudiobook)
         case .playlist(let id): list = store.tracks(inPlaylist: id)
         case .shared(let id): list = store.shared.tracks(in: id)
+        case .genius: list = store.genius.tracks
+        case .mix(let k): list = store.genius.mixTracks(k)
         case .device, .cd, .podcasts, .radioFavorites, .radioDirectory: list = []
         }
         unfilteredCount = list.count
@@ -450,6 +459,7 @@ final class TrackListController: NSViewController, NSTableViewDataSource, NSTabl
     @objc func delete(_ sender: Any?) { removeSelected() }
 
     @objc private func getInfoClicked() { onGetInfo?() }
+    @objc private func startGeniusClicked() { onStartGenius?() }
     @objc private func lookUpClicked() { onLookUp?() }
     @objc private func identifyClicked() { onIdentify?() }
     @objc private func artworkClicked() { onGetArtwork?() }
@@ -494,7 +504,7 @@ final class TrackListController: NSViewController, NSTableViewDataSource, NSTabl
             case .alertSecondButtonReturn: store.remove(ids: ids, moveFilesToTrash: false)
             default: break
             }
-        case .device, .cd, .podcasts, .shared, .radioFavorites, .radioDirectory: break
+        case .device, .cd, .podcasts, .shared, .radioFavorites, .radioDirectory, .genius, .mix: break
         }
     }
 
@@ -564,6 +574,9 @@ final class TrackListController: NSViewController, NSTableViewDataSource, NSTabl
         menu.addItem(withTitle: "Play Next", action: #selector(playNextClicked), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Add to Up Next", action: #selector(addToUpNextClicked), keyEquivalent: "").target = self
         menu.addItem(.separator())
+        let gen = menu.addItem(withTitle: "Start Genius", action: #selector(startGeniusClicked), keyEquivalent: "g")
+        gen.keyEquivalentModifierMask = [.command, .option]; gen.target = self
+        menu.addItem(.separator())
         menu.addItem(withTitle: "Get Info", action: #selector(getInfoClicked), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Look Up Online…", action: #selector(lookUpClicked), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Identify by Sound…", action: #selector(identifyClicked), keyEquivalent: "").target = self
@@ -599,7 +612,7 @@ final class TrackListController: NSViewController, NSTableViewDataSource, NSTabl
             menu.addItem(withTitle: "Locate Missing File…", action: #selector(locateClicked), keyEquivalent: "").target = self
         }
         menu.addItem(.separator())
-        if !isPlaylist || isManualPlaylist {
+        if !isGenerated, !isPlaylist || isManualPlaylist {
             menu.addItem(withTitle: isPlaylist ? "Remove from Playlist" : "Remove from Library…",
                          action: #selector(delete(_:)), keyEquivalent: "").target = self
         }

@@ -45,6 +45,8 @@ final class LibraryStore {
     /// Libraries shared by other Macs, and the sharing server for this one.
     lazy var shared = SharedLibraries(store: self)
     lazy var sharing = SharingManager(store: self)
+    /// Genius playlist, mixes and related songs.
+    lazy var genius = GeniusManager(store: self)
     /// Songs of connected shared libraries (read-only, negative ids); kept apart from the database.
     private var remoteTracks: [Int64: Track] = [:]
     private var pendingImports: [([URL], Int64?, ImportKind)] = []

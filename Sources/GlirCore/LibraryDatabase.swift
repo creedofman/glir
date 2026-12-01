@@ -176,6 +176,7 @@ public final class LibraryDatabase: @unchecked Sendable {
             }
         }
         registerPodcastMigration(&m)
+        registerGeniusMigration(&m)
         return m
     }
 
@@ -272,6 +273,7 @@ public final class LibraryDatabase: @unchecked Sendable {
         try dbQueue.write { db in
             try db.execute(sql: "UPDATE track SET playCount = playCount + 1, lastPlayed = ? WHERE id = ?",
                            arguments: [date, id])
+            try db.execute(sql: "INSERT INTO playHistory (trackId, playedAt) SELECT id, ? FROM track WHERE id = ?", arguments: [date, id])
         }
     }
 

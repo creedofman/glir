@@ -178,6 +178,7 @@ public enum MusicBrainzError: Error, LocalizedError {
 public actor MusicBrainzClient {
     public static let shared = MusicBrainzClient()
     static let userAgent = "Glir/0.1 (personal music manager for macOS)"
+    public static let userAgentString = userAgent
     private let session: URLSession
     private var nextSlot = Date.distantPast
     private var releaseCache: [String: MBRelease] = [:]
