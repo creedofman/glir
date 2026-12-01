@@ -28,6 +28,9 @@ public struct TrackEdit {
     public var lyrics: String?
     public var series: String?
     public var seriesPart: Int??
+    public var narrator: String?
+    /// false: write tags but leave the file where it is.
+    public var relocate = true
     public var rating: Int?
     public var enabled: Bool?
     // Library-only playback options (never touch the file).
@@ -49,7 +52,7 @@ public struct TrackEdit {
             || comment != nil || year != nil || trackNumber != nil || trackCount != nil || discNumber != nil
             || discCount != nil || compilation != nil || artwork != .keep || mediaKind != nil
             || sortTitle != nil || sortArtist != nil || sortAlbumArtist != nil || sortAlbum != nil
-            || sortComposer != nil || grouping != nil || bpm != nil || lyrics != nil || series != nil || seriesPart != nil
+            || sortComposer != nil || grouping != nil || bpm != nil || lyrics != nil || series != nil || seriesPart != nil || narrator != nil
     }
 
     public var isEmpty: Bool {
@@ -61,6 +64,8 @@ public struct TrackEdit {
     /// Artwork is handled by the caller, which has the file's previous picture.
     public func inverse(restoring o: Track) -> TrackEdit {
         var e = TrackEdit()
+        e.relocate = relocate
+        if narrator != nil { e.narrator = o.narrator }
         if title != nil { e.title = o.title }
         if artist != nil { e.artist = o.artist }
         if albumArtist != nil { e.albumArtist = o.albumArtist }
@@ -121,6 +126,7 @@ public struct TrackEdit {
         if let v = lyrics { t.lyrics = v }
         if let v = series { t.series = v }
         if let v = seriesPart { t.seriesPart = v }
+        if let v = narrator { t.narrator = v }
         if let v = rating { t.rating = v }
         if let v = enabled { t.enabled = v }
         if let v = mediaKind { t.mediaKind = v }
@@ -169,7 +175,7 @@ public final class LibraryEditor: @unchecked Sendable {
                     if case .set = edit.artwork { t.hasArtwork = true }
                     if case .remove = edit.artwork { t.hasArtwork = false }
                 }
-                t.relativePath = try reorganize(from: original.relativePath, to: t)
+                t.relativePath = edit.relocate ? try reorganize(from: original.relativePath, to: t) : original.relativePath
                 let attrs = try FileManager.default.attributesOfItem(atPath: mediaRoot.appendingPathComponent(t.relativePath).path)
                 t.fileSize = (attrs[.size] as? NSNumber)?.int64Value ?? t.fileSize
                 t.dateModified = Date()

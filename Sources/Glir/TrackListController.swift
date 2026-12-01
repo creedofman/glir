@@ -45,6 +45,7 @@ final class TrackListController: NSViewController, NSTableViewDataSource, NSTabl
     var onStatusChange: ((String) -> Void)?
     var onGetInfo: (() -> Void)?
     var onLookUp: (() -> Void)?
+    var onLookUpBook: (() -> Void)?
     var onIdentify: (() -> Void)?
     /// Called after every reload with the filtered, sorted list (drives the album views).
     var onDisplayedChange: (([Track]) -> Void)?
@@ -461,6 +462,7 @@ final class TrackListController: NSViewController, NSTableViewDataSource, NSTabl
     @objc private func getInfoClicked() { onGetInfo?() }
     @objc private func startGeniusClicked() { onStartGenius?() }
     @objc private func lookUpClicked() { onLookUp?() }
+    @objc private func lookUpBookClicked() { onLookUpBook?() }
     @objc private func identifyClicked() { onIdentify?() }
     @objc private func artworkClicked() { onGetArtwork?() }
 
@@ -579,6 +581,9 @@ final class TrackListController: NSViewController, NSTableViewDataSource, NSTabl
         menu.addItem(.separator())
         menu.addItem(withTitle: "Get Info", action: #selector(getInfoClicked), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Look Up Online…", action: #selector(lookUpClicked), keyEquivalent: "").target = self
+        if targetRows().contains(where: { $0 < displayed.count && displayed[$0].isAudiobook }) {
+            menu.addItem(withTitle: "Look Up Audiobook…", action: #selector(lookUpBookClicked), keyEquivalent: "").target = self
+        }
         menu.addItem(withTitle: "Identify by Sound…", action: #selector(identifyClicked), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Get Album Artwork", action: #selector(artworkClicked), keyEquivalent: "").target = self
         let addTo = NSMenuItem(title: "Add to Playlist", action: nil, keyEquivalent: "")

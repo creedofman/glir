@@ -51,7 +51,8 @@ public enum SecretKeys {
     /// Sharing password; also the web remote's PIN.
     public static let sharePassword = "sharePassword"
     public static let acoustID = "acoustIDKey"
-    public static let all = [sharePassword, acoustID]
+    public static let hardcover = "hardcoverKey"
+    public static let all = [sharePassword, acoustID]   // legacy UserDefaults migration only; the Hardcover key never lived there
 }
 
 public enum SecretMigration {

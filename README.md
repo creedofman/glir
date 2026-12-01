@@ -24,6 +24,7 @@
 - **Import:** drag in files or folders. Anything that isn't an MP3 (FLAC, AAC/M4A, WAV, AIFF, OGG, …) is converted with LAME (V0 by default). Files are copied into `~/Music/Glir/Media/Artist/Album/NN Title.mp3`.
 - **Get Info (⌘I):** edit one song or many at once (fields that differ show as "Mixed"). Tags are written into the file as ID3v2.3, the file is renamed to match, and other tag data (lyrics, ReplayGain, sort orders, …) is preserved.
 - **Look Up Online (⌘L):** finds the album on MusicBrainz and shows the changes before applying them. Matching uses track numbers, song lengths and fuzzy titles, so rips named "Track 01" still match.
+- **Look Up Audiobook…:** title, author, narrator, series, year, description and cover from Audible/Audnexus, Open Library and (with a key) Hardcover, with a per-field preview. See *Online lookup*.
 - **Get Album Artwork:** fetches covers from the Cover Art Archive, using confident matches only.
 - **Identify by Sound (⇧⌘L):** fingerprints files with Chromaprint, identifies them on AcoustID, and groups them into albums. Works even when tags are missing.
 - **CD ripping:** identifies the disc by its MusicBrainz Disc ID, lets you choose an edition, shows editable names and the cover, then imports. A CD can be shown, offered for import, or imported automatically when inserted.
@@ -76,6 +77,18 @@ The build is ad-hoc signed for running on your own Mac.
 | Secrets (sharing password / web PIN, AcoustID key) | macOS Keychain, service `local.alex.glir` (older values are moved there from preferences on first launch) |
 
 Glir was briefly called *Crate*. On first launch it moves `~/Music/Crate` to `~/Music/Glir`, carries over its settings, and renames a device's `.crate` folder to `.glir` the next time it syncs.
+
+## Online lookup
+
+*Look Up Audiobook…* (Get Info button, Advanced menu, and the right-click menu on audiobooks) fills in audiobook details from online catalogs. Nothing is sent until you click **Look Up**.
+
+- **Sources, in order:** Audible's public catalog search with [Audnexus](https://api.audnex.us) for detail by ASIN (title, author, narrator, series and part, year, description, cover); Hardcover (only when you have saved a key); Open Library. Results for the same book are merged and ranked by title/author similarity. A provider that fails or times out (10 s) is shown in the status line and doesn't stop the others. Each provider gets at most one request per second, with the User-Agent `Glir/1.0 (contact via github.com/creedofman/glir)`.
+- **Review before applying:** pick a result to see a Current / From lookup table with a checkbox per field (title, author, narrator, series, series part, year, description into Comment, cover). *Apply* is one Undo step; the cover is written into the file and the library. The file is only moved to match its new tags if you tick *Update file location*.
+- **Several books:** *Auto-Match All* applies the top result only when its title is at least 85% similar and the author matches; everything else is queued for you to choose. A summary is shown at the end.
+- **Narrator** is stored per song (library column `narrator`, migration v10) and written into MP3 files as ID3 `TXXX NARRATOR`. ffmpeg's MP4 muxer has no narrator atom, so for M4B/M4A the narrator is kept in the library only (not in the file). Series keeps its existing convention (`GLIR_SERIES` / `GLIR_SERIES_PART`, or Grouping "Series #N" in MP4).
+- **Hardcover key (optional):** Settings ▸ Lookup. It is stored **only in the macOS Keychain** (like the AcoustID key and sharing password): never in UserDefaults, the library database, backups, the iTunes XML, logs or error messages (errors are masked), and the field never shows it again. You can paste it with or without a leading "Bearer". For development, the environment variable `GLIR_HARDCOVER_KEY` is read (and never written anywhere).
+- **Keeping secrets out of git:** `.gitignore` covers `.env`, `*.key`, `*.secret`, `secrets.*`; the test `NoSecretsInRepoTests` scans sources, tests, scripts and docs for tokens; run `scripts/install-git-hooks.sh` once to install a pre-commit hook that runs the same checks on staged changes.
+- **Tests and demos never use the network:** providers talk through an `HTTPFetching` protocol; set `GLIR_LOOKUP_STUB=<folder>` (with `audible.json`, `audnexus.json`, `openlibrary.json`, `hardcover.json`, `cover.jpg`) to run the app against canned answers.
 
 ## Innioasis Y2 profile
 `Music/<Artist>/<Album>/NN Title.mp3`, ID3v2.3 tags, embedded art shrunk to a 500 px baseline JPEG, and playlists at `Music/<Name>.m3u` (extended M3U with paths relative to `Music/`).

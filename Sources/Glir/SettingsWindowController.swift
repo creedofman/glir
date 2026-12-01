@@ -25,6 +25,7 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
 
     private let store: LibraryStore
     private let sharing = SharingSettingsPane()
+    private let lookup = LookupSettingsPane()
 
     init(store: LibraryStore) {
         self.store = store
@@ -136,7 +137,10 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         let share = NSTabViewItem(identifier: "sharing"); share.label = "Sharing"
         sharing.store = store
         share.view = sharing.build()
-        tabs.addTabViewItem(general); tabs.addTabViewItem(share)
+        let lookupTab = NSTabViewItem(identifier: "lookup"); lookupTab.label = "Lookup"
+        lookupTab.view = lookup.build()
+        tabs.addTabViewItem(general); tabs.addTabViewItem(share); tabs.addTabViewItem(lookupTab)
+        if ProcessInfo.processInfo.environment["GLIR_SETTINGS_TAB"] == "lookup" { tabs.selectTabViewItem(lookupTab) }
         window!.contentView = tabs
         if ProcessInfo.processInfo.environment["GLIR_SETTINGS_TAB"] == "sharing" { tabs.selectTabViewItem(share) }
         load()
@@ -170,6 +174,7 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
     override func showWindow(_ sender: Any?) {
         load()
         sharing.load()
+        lookup.load()
         if window?.isVisible != true { window?.center() }
         super.showWindow(sender)
     }
@@ -380,5 +385,81 @@ final class SharingSettingsPane: NSObject, NSTextFieldDelegate {
         let img = NSImage(size: rep.size)
         img.addRepresentation(rep)
         return img
+    }
+}
+
+
+/// Settings ▸ Lookup: the optional Hardcover key. It lives only in the macOS Keychain; the field is never
+/// pre-filled, so the key can't be read back out of the window.
+@MainActor
+final class LookupSettingsPane: NSObject {
+    private let keyField = NSSecureTextField(string: "")
+    private let saveButton = NSButton(title: "Save", target: nil, action: nil)
+    private let removeButton = NSButton(title: "Remove", target: nil, action: nil)
+    private let status = NSTextField(labelWithString: "")
+
+    private func note(_ s: String) -> NSTextField {
+        let l = NSTextField(wrappingLabelWithString: s)
+        l.font = .systemFont(ofSize: 11); l.textColor = .secondaryLabelColor
+        return l
+    }
+
+    func build() -> NSView {
+        keyField.placeholderString = "Paste your Hardcover API key"
+        keyField.widthAnchor.constraint(equalToConstant: 320).isActive = true
+        saveButton.target = self; saveButton.action = #selector(save)
+        removeButton.target = self; removeButton.action = #selector(remove)
+        status.font = .systemFont(ofSize: 11)
+        let heading = NSTextField(labelWithString: "Audiobook Lookup"); heading.font = .boldSystemFont(ofSize: 12)
+        let hc = NSTextField(labelWithString: "Hardcover key:")
+        let buttons = NSStackView(views: [saveButton, removeButton, status]); buttons.spacing = 10
+        let grid = NSGridView(views: [
+            [heading, NSGridCell.emptyContentView],
+            [NSGridCell.emptyContentView, note("Look Up Audiobook searches Audible (via Audnexus) and Open Library with no setup. Hardcover is added when you save a key below (hardcover.app ▸ Account ▸ API). Nothing is sent until you click Look Up.")],
+            [hc, keyField],
+            [NSGridCell.emptyContentView, buttons],
+            [NSGridCell.emptyContentView, note("The key is stored only in your macOS Keychain. It is not saved in Glir's settings, library, backups or exports, and it is never shown here again. You can paste it with or without the leading “Bearer”.")],
+        ])
+        grid.rowSpacing = 8
+        grid.column(at: 0).xPlacement = .trailing
+        grid.cell(atColumnIndex: 0, rowIndex: 0).xPlacement = .leading
+        grid.cell(atColumnIndex: 1, rowIndex: 1).contentView?.widthAnchor.constraint(equalToConstant: 420).isActive = true
+        grid.cell(atColumnIndex: 1, rowIndex: 4).contentView?.widthAnchor.constraint(equalToConstant: 420).isActive = true
+        grid.translatesAutoresizingMaskIntoConstraints = false
+        let root = NSView()
+        root.addSubview(grid)
+        NSLayoutConstraint.activate([
+            grid.topAnchor.constraint(equalTo: root.topAnchor, constant: 20),
+            grid.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 20),
+            grid.trailingAnchor.constraint(lessThanOrEqualTo: root.trailingAnchor, constant: -20),
+        ])
+        load()
+        return root
+    }
+
+    func load() {
+        keyField.stringValue = ""
+        refresh()
+    }
+
+    private func refresh() {
+        let has = Secrets.store.get(SecretKeys.hardcover).map { !HardcoverKey.normalize($0).isEmpty } ?? false
+        status.stringValue = has ? "Key saved" : "No key"
+        status.textColor = has ? .systemGreen : .secondaryLabelColor
+        removeButton.isEnabled = has
+    }
+
+    @objc private func save() {
+        let k = HardcoverKey.normalize(keyField.stringValue)
+        guard !k.isEmpty else { NSSound.beep(); return }
+        Secrets.store.set(k, for: SecretKeys.hardcover)
+        keyField.stringValue = ""
+        refresh()
+    }
+
+    @objc private func remove() {
+        Secrets.store.set(nil, for: SecretKeys.hardcover)
+        keyField.stringValue = ""
+        refresh()
     }
 }

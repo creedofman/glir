@@ -210,6 +210,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             DispatchQueue.main.asyncAfter(deadline: .now() + s) { MainActor.assumeIsolated { f() } }
         }
         if env("GLIR_DEMO_LOOKUP") == "1" { lookupTour(base); return }
+        if env("GLIR_DEMO_BOOKLOOKUP") != nil { bookLookupTour(base); return }
         if env("GLIR_DEMO_CD") != nil { cdTour(base); return }
         if env("GLIR_DEMO_ALBUMS") != nil { albumsTour(base); return }
         if env("GLIR_DEMO_MINI") != nil { miniTour(base); return }
@@ -817,6 +818,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     /// Live MusicBrainz tour against a badly-tagged test set.
+    /// GLIR_LIBRARY_ROOT=/tmp/x GLIR_DEMO_BOOKLOOKUP=1 GLIR_LOOKUP_STUB=<fixtures> GLIR_IMPORT=<audiobook dir> GLIR_DEMO_DIR=<out>
+    private func bookLookupTour(_ base: URL) {
+        func later(_ s: Double, _ f: @escaping @MainActor () -> Void) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + s) { MainActor.assumeIsolated { f() } }
+        }
+        var token: NSObjectProtocol?
+        token = NotificationCenter.default.addObserver(forName: .importFinished, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if let token { NotificationCenter.default.removeObserver(token) }
+                let w = self.mainWindow!
+                let list = w.trackList
+                guard let book = self.store.tracks.first(where: { $0.isAudiobook }) ?? self.store.tracks.first else { log("book tour: nothing imported"); return }
+                _ = list
+                w.bookLookupWindow.start([book])
+                later(1) { w.bookLookupWindow.demoLookUp() }
+                later(4) {
+                    self.snapshot(w.bookLookupWindow.window!, to: base.appendingPathComponent("20-book-lookup.png"))
+                    w.bookLookupWindow.demoApply()
+                    later(3) {
+                        let t = self.store.tracks.first { $0.id == book.id }
+                        log("book lookup applied: title=\(t?.title ?? "-") author=\(t?.artist ?? "-") narrator=\(t?.narrator ?? "-") series=\(t?.series ?? "-") #\(t?.seriesPart ?? 0) year=\(t?.year ?? 0) art=\(t?.hasArtwork ?? false) path=\(t?.relativePath ?? "-")")
+                        w.showSettings(nil)
+                        later(1) { self.snapshot(w.settingsWindow.window!, to: base.appendingPathComponent("21-settings-lookup.png")) }
+                    }
+                }
+            }
+        }
+    }
+
     private func lookupTour(_ base: URL) {
         func later(_ s: Double, _ f: @escaping @MainActor () -> Void) {
             DispatchQueue.main.asyncAfter(deadline: .now() + s) { MainActor.assumeIsolated { f() } }
@@ -1124,6 +1155,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         ])
         _ = submenu("Advanced", [
             item("Look Up Online…", #selector(MainWindowController.lookUpOnline(_:)), "l", target: w),
+            item("Look Up Audiobook…", #selector(MainWindowController.lookUpAudiobook(_:)), "", target: w),
             item("Identify by Sound…", #selector(MainWindowController.identifyBySound(_:)), "l", [.command, .shift], target: w),
             item("Get Album Artwork", #selector(MainWindowController.getAlbumArtwork(_:)), "", target: w),
         ])

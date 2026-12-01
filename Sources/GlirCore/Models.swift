@@ -57,6 +57,8 @@ public struct Track: Codable, Hashable, FetchableRecord, MutablePersistableRecor
     /// Audiobooks: series name and this book's number in it ("The Lord of the Rings", 1).
     public var series: String = ""
     public var seriesPart: Int?
+    /// Audiobooks: who reads it (TXXX NARRATOR in MP3, `narrator` in MP4).
+    public var narrator: String = ""
 
     public init(relativePath: String) { self.relativePath = relativePath }
 
@@ -94,6 +96,7 @@ public struct Track: Codable, Hashable, FetchableRecord, MutablePersistableRecor
         sortAlbumArtist = tag.sortAlbumArtist ?? ""; sortAlbum = tag.sortAlbum ?? ""
         sortComposer = tag.sortComposer ?? ""
         grouping = tag.grouping ?? ""; bpm = tag.bpm; lyrics = tag.lyrics ?? ""
+        narrator = tag.narrator ?? narrator
         if tag.series != nil || tag.seriesPart != nil { series = tag.series ?? ""; seriesPart = tag.seriesPart }
     }
 
@@ -108,7 +111,7 @@ public struct Track: Codable, Hashable, FetchableRecord, MutablePersistableRecor
         t.sortTitle = n(sortTitle); t.sortArtist = n(sortArtist); t.sortAlbumArtist = n(sortAlbumArtist)
         t.sortAlbum = n(sortAlbum); t.sortComposer = n(sortComposer)
         t.grouping = n(grouping); t.bpm = bpm; t.lyrics = n(lyrics)
-        t.series = n(series); t.seriesPart = seriesPart
+        t.series = n(series); t.seriesPart = seriesPart; t.narrator = n(narrator)
         t.artwork = artwork
         return t
     }
@@ -172,6 +175,7 @@ extension Track {
         if grouping.isEmpty, edit.grouping == nil { grouping = tag.grouping ?? "" }
         if bpm == nil, edit.bpm == nil { bpm = tag.bpm }
         if lyrics.isEmpty, edit.lyrics == nil { lyrics = tag.lyrics ?? "" }
+        if narrator.isEmpty, edit.narrator == nil { narrator = tag.narrator ?? "" }
         if series.isEmpty, edit.series == nil { series = tag.series ?? ""; if seriesPart == nil, edit.seriesPart == nil { seriesPart = tag.seriesPart } }
     }
 }

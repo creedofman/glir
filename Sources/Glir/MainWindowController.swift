@@ -370,6 +370,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSSplitV
         trackList.onIdentify = { [weak self] in self?.identifyBySound(nil) }
         cds.onNewDisc = { [weak self] url in self?.sourceList.select(.cd(url)) }
         trackList.onLookUp = { [weak self] in self?.lookUpOnline(nil) }
+        trackList.onLookUpBook = { [weak self] in self?.lookUpAudiobook(nil) }
         trackList.onGetArtwork = { [weak self] in self?.getAlbumArtwork(nil) }
         trackList.onDisplayedChange = { [weak self] list in self?.displayedChanged(list) }
         trackList.onBrowserBaseChange = { [weak self] base in
@@ -993,10 +994,18 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSSplitV
     lazy var infoWindow: InfoWindowController = {
         let w = InfoWindowController(store: store)
         w.navigate = { [weak self] id, delta in self?.trackList.neighbor(of: id, delta: delta) }
+        w.onLookUpBook = { [weak self] tracks in self?.bookLookupWindow.start(tracks) }
         return w
     }()
 
     lazy var lookupWindow = LookupWindowController(store: store)
+    lazy var bookLookupWindow = BookLookupWindowController(store: store)
+
+    @objc func lookUpAudiobook(_ sender: Any?) {
+        let sel = activeSelection()
+        guard !sel.isEmpty else { NSSound.beep(); return }
+        bookLookupWindow.start(sel)
+    }
 
     @objc func lookUpOnline(_ sender: Any?) {
         let sel = activeSelection()

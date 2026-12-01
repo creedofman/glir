@@ -299,6 +299,7 @@ public final class LibraryImporter: @unchecked Sendable {
         tag.album = get("album")
         tag.genre = get("genre").map(Genres.resolve)
         tag.composer = get("composer")
+        tag.narrator = get("narrator", "©nrt")
         tag.comment = get("comment", "description")
         if let g = get("grouping") {
             if let (name, n) = MP4Series.parse(g) { tag.series = name; tag.seriesPart = n } else { tag.grouping = g }

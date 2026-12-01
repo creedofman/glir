@@ -9,6 +9,8 @@ final class InfoWindowController: NSWindowController, NSTextFieldDelegate, NSCom
     private let store: LibraryStore
     /// Returns the neighbouring track (delta -1/+1) in the current list, selecting it there.
     var navigate: ((Int64, Int) -> Track?)?
+    var onLookUpBook: (([Track]) -> Void)?
+    private let lookUpBookButton = NSButton(title: "Look Up Audiobook…", target: nil, action: nil)
     private var tracks: [Track] = []
     private var dirty = Set<String>()
     private var artworkChange: TrackEdit.ArtworkChange = .keep
@@ -143,6 +145,7 @@ final class InfoWindowController: NSWindowController, NSTextFieldDelegate, NSCom
             [label("Grouping"), field("grouping")],
             [label("Series"), field("series")],
             [label("Series Part"), field("seriesPart", width: 60)],
+            [label("Narrator"), field("narrator")],
             [label("Genre"), genre],
             [label("Year"), field("year", width: 60)],
             [label("Track"), trackRow],
@@ -155,8 +158,8 @@ final class InfoWindowController: NSWindowController, NSTextFieldDelegate, NSCom
             [NSGridCell.emptyContentView, compilation],
             [NSGridCell.emptyContentView, checked],
         ]))
-        albumRatingRow = details.row(at: 16)
-        for k in ["title", "artist", "albumArtist", "album", "composer", "grouping", "series", "comment"] {
+        albumRatingRow = details.row(at: 17)
+        for k in ["title", "artist", "albumArtist", "album", "composer", "grouping", "series", "narrator", "comment"] {
             fields[k]!.widthAnchor.constraint(greaterThanOrEqualToConstant: 380).isActive = true
         }
         genre.widthAnchor.constraint(equalToConstant: 220).isActive = true
@@ -294,7 +297,9 @@ final class InfoWindowController: NSWindowController, NSTextFieldDelegate, NSCom
         cancel.keyEquivalent = "\u{1b}"
         let ok = NSButton(title: "OK", target: self, action: #selector(ok))
         ok.keyEquivalent = "\r"
-        let buttons = NSStackView(views: [prevButton, nextButton, NSView(), cancel, ok])
+        lookUpBookButton.target = self; lookUpBookButton.action = #selector(lookUpBook)
+        lookUpBookButton.isHidden = true
+        let buttons = NSStackView(views: [prevButton, nextButton, lookUpBookButton, NSView(), cancel, ok])
 
         for v in [header, headerSub, tabs, buttons] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
@@ -322,6 +327,7 @@ final class InfoWindowController: NSWindowController, NSTextFieldDelegate, NSCom
     func show(_ list: [Track]) {
         guard !list.isEmpty else { return }
         tracks = list
+        lookUpBookButton.isHidden = !list.allSatisfy(\.isAudiobook)
         dirty = []
         artworkChange = .keep
         artNote.stringValue = ""
@@ -346,6 +352,7 @@ final class InfoWindowController: NSWindowController, NSTextFieldDelegate, NSCom
         set("composer", common(\.composer))
         set("grouping", common(\.grouping))
         set("series", common(\.series))
+        set("narrator", common(\.narrator))
         set("seriesPart", num(common(\.seriesPart)))
         set("comment", common(\.comment))
         set("year", num(common(\.year)))
@@ -501,6 +508,8 @@ final class InfoWindowController: NSWindowController, NSTextFieldDelegate, NSCom
 
     private func put2(_ k: String, _ v: String) { fileValues[k]?.stringValue = v }
 
+    @objc private func lookUpBook() { onLookUpBook?(tracks) }
+
     @objc private func showInFinder() {
         NSWorkspace.shared.activateFileViewerSelecting(tracks.map { store.url(for: $0) })
     }
@@ -556,6 +565,7 @@ final class InfoWindowController: NSWindowController, NSTextFieldDelegate, NSCom
         e.composer = text("composer")
         e.grouping = text("grouping")
         e.series = text("series")
+        e.narrator = text("narrator")
         e.seriesPart = number("seriesPart")
         e.comment = text("comment")
         e.sortTitle = text("sortTitle")

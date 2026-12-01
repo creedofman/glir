@@ -183,6 +183,9 @@ public final class LibraryDatabase: @unchecked Sendable {
                 t.add(column: "seriesPart", .integer)
             }
         }
+        m.registerMigration("v10-narrator") { db in
+            try db.alter(table: "track") { t in t.add(column: "narrator", .text).notNull().defaults(to: "") }
+        }
         return m
     }
 

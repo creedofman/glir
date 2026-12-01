@@ -25,6 +25,7 @@ public struct ID3Tag: Equatable {
     /// Audiobook series (TXXX `GLIR_SERIES` / `GLIR_SERIES_PART`, or MP4 Grouping "Series #N").
     public var series: String?
     public var seriesPart: Int?
+    public var narrator: String?
     public var bpm: Int?
     public var lyrics: String?
     public var artwork: Data?
@@ -168,6 +169,7 @@ public enum ID3Reader {
                     let desc = decode(d, encoding: e).uppercased(), val = decode(v, encoding: e).trimmingCharacters(in: .whitespaces)
                     if desc == "GLIR_SERIES", !val.isEmpty { tag.series = val }
                     if desc == "GLIR_SERIES_PART" { tag.seriesPart = Int(val) }
+                    if desc == "NARRATOR", !val.isEmpty { tag.narrator = val }
                 }
             case "TBPM": tag.bpm = text(data).flatMap { Int($0.split(separator: ".").first ?? "") }
             case "USLT": if tag.lyrics == nil, let l = lyricsFrame(data) { tag.lyrics = l }
@@ -341,7 +343,7 @@ public enum ID3Writer {
             for (id, data) in frames where !managedFrames.contains(id) {
                 if id == "TXXX", data.count > 1 {
                     let (d, _) = ID3Reader.splitTerminated(data[1...], encoding: data[0])
-                    if ["GLIR_SERIES", "GLIR_SERIES_PART"].contains(ID3Reader.decode(d, encoding: data[0]).uppercased()) { continue }
+                    if ["GLIR_SERIES", "GLIR_SERIES_PART", "NARRATOR"].contains(ID3Reader.decode(d, encoding: data[0]).uppercased()) { continue }
                 }
                 if id == "COMM", let c = ID3Reader.commentFrame(data), c.0.isEmpty { continue }   // the managed comment
                 if let f = convertToV23(id: id, data: data, from: major) { extra.append((id, f)) }
@@ -419,6 +421,7 @@ public enum ID3Writer {
         }
         txxx("GLIR_SERIES", tag.series)
         txxx("GLIR_SERIES_PART", tag.seriesPart.map(String.init))
+        txxx("NARRATOR", tag.narrator)
         if let l = tag.lyrics, !l.isEmpty {
             var d = Data()
             if isASCII(l) {
