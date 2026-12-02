@@ -134,7 +134,8 @@ jobs:
           PRERELEASE: ${{ steps.label.outputs.prerelease }}
           GLIR_VERSION: ${{ steps.ver.outputs.version }}
         run: |
-          FLAGS=(--title "Glir $GLIR_VERSION" --notes "Build status: $STATUS. Includes third-party software; see THIRD_PARTY_NOTICES.md inside the DMG. Corresponding source for the bundled GPL/LGPL tools: glir-third-party-sources-$GLIR_VERSION.tar.gz (see the written offer in THIRD_PARTY_NOTICES.md).")
+          scripts/release-notes.sh "$GLIR_VERSION" "$STATUS" > dist/release-notes.md
+          FLAGS=(--title "Glir $GLIR_VERSION" --notes-file dist/release-notes.md)
           [ "$PRERELEASE" = true ] && FLAGS+=(--prerelease)
           gh release create "$GITHUB_REF_NAME" "${FLAGS[@]}" dist/*.dmg dist/*.sha256 dist/glir-third-party-sources-*.tar.gz
       - name: Clean up keychain and keys
