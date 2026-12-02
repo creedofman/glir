@@ -35,7 +35,7 @@ All screenshots show generated demo data only (invented artists, synthesised aud
 ### Library
 - **Import:** drag in files or folders. Anything that isn't an MP3 (FLAC, AAC/M4A, WAV, AIFF, OGG, ...) is converted with LAME (V0 by default). Files are copied into `~/Music/Glir/Media/Artist/Album/NN Title.mp3`.
 - **Get Info (⌘I):** edit one song or many at once (differing fields show "Mixed"). Tags are written into the file as ID3v2.3, the file is renamed to match, and other tag data (lyrics, ReplayGain, sort orders, ...) is preserved. Undo/Redo for edits, removals and playlists.
-- **Housekeeping:** File ▸ Show Duplicates (⌥ for exact matches) with keep-the-best removal; missing files are marked "!" and can be located; an *Automatically Add to Glir* watch folder; playlist import/export (M3U, M3U8, PLS, text, iTunes XML); an iTunes-compatible `Glir Library.xml`; library backup/restore; hold Option at launch to choose another library.
+- **Housekeeping:** File ▸ Show Duplicates (⌥ for exact matches) with keep-the-best removal; missing files are marked "!" and can be located; an *Automatically Add to Glir* watch folder; playlist import/export (M3U, M3U8, PLS, text, iTunes XML); an iTunes-compatible `Glir Library.xml`; library backup/restore; choose, create or move the library folder in Settings ▸ Library (or hold Option at launch).
 - **Genius-style playlists (local, no account):** right-click a song ▸ *Start Genius* (⌥⌘G) builds a playlist of the most similar songs in *your* library (shared genre, artist, era, tags, co-play history, ratings, and optional cached ListenBrainz similar-artist hints), plus automatic *Genius Mixes* by genre and decade. Despite the menu name, this is Glir's own offline feature and has nothing to do with Apple's.
 
 ### Ripping and import from CD
@@ -97,7 +97,10 @@ The build is ad-hoc signed for running on your own Mac. Without the fetch script
 | Settings | macOS preferences domain `local.alex.glir` |
 | Secrets (sharing password / web PIN, AcoustID and Hardcover keys) | macOS Keychain, service `local.alex.glir` |
 
-Glir was briefly called *Crate*. On first launch it moves `~/Music/Crate` to `~/Music/Glir`, carries over settings, and renames a device's `.crate` folder to `.glir` at the next sync. (The `local.alex` prefix is the default bundle identifier; builds from your own fork can set `GLIR_BUNDLE_ID`.)
+(The `local.alex` prefix is the default bundle identifier; builds from your own fork can set `GLIR_BUNDLE_ID`.)
+
+### Library location
+Glir creates `~/Music/Glir` on first run. To keep the library somewhere else (for example an external drive), use **Settings ▸ Library**: it shows the current folder, with *Show in Finder*, *Choose Library…* (an existing library, or an empty folder to start a new one), *Create New Library…*, *Use Default Library* (only when a custom folder is set) and *Move Library…*. Move copies the whole library to an empty folder after checking free space, verifies the copy, and only then asks whether to put the original in the Trash; a failed or cancelled move leaves the original untouched and removes the partial copy. After any change Glir offers to relaunch. Holding Option while Glir starts offers the same choices before the library opens. If the chosen folder is missing at launch (drive not connected), Glir asks whether to use the default library, choose another, or quit, rather than creating a new empty library there. The setting is disabled when `GLIR_LIBRARY_ROOT` is set.
 
 ## Privacy
 - **No telemetry, analytics, accounts or ads.** Glir does not phone home and has no auto-update check.
@@ -159,7 +162,7 @@ Per [Innioasis's audiobook guide](https://www.innioasis.com/a/docs/y2/audiobook-
 | `docs/` | Releasing, contributing, screenshots |
 
 ### Development harness
-`GLIR_LIBRARY_ROOT=/tmp/x` runs against a throwaway library. In that mode real devices are ignored, except one named with `GLIR_DEMO_DEVICE`. Other hooks: `GLIR_IMPORT`, `GLIR_PLAY`, `GLIR_SNAPSHOT` (window-only PNG), `GLIR_DEMO_DIR`, `GLIR_DEMO_CD` (with `scripts/make-fake-cd.sh`), `GLIR_DEMO_LOOKUP`, `GLIR_DEMO_BOOKLOOKUP` (with `GLIR_LOOKUP_STUB`), `GLIR_DEMO_INFO`, `GLIR_DEMO_ALBUMS` (with `scripts/make-demo-audiobooks.sh`), `GLIR_DEMO_PODCASTS`, `GLIR_DEMO_M9` (Genius tour), `GLIR_DEMO_AB`, `GLIR_DEMO_MINI`, `GLIR_DEMO_SCRIPT=<file.applescript>`. `scripts/make-screenshots.sh` regenerates `docs/images/` from demo data. To test a throwaway copy without touching `build/Glir.app`: `GLIR_APP_OUT=/tmp/x/Glir.app GLIR_BUNDLE_ID=local.alex.glir.test scripts/build-app.sh release`.
+`GLIR_LIBRARY_ROOT=/tmp/x` runs against a throwaway library. In that mode real devices are ignored, except one named with `GLIR_DEMO_DEVICE`. Other hooks: `GLIR_IMPORT`, `GLIR_PLAY`, `GLIR_SNAPSHOT` (window-only PNG), `GLIR_DEMO_DIR`, `GLIR_DEMO_CD` (with `scripts/make-fake-cd.sh`), `GLIR_DEMO_LOOKUP`, `GLIR_DEMO_BOOKLOOKUP` (with `GLIR_LOOKUP_STUB`), `GLIR_DEMO_INFO`, `GLIR_DEMO_ALBUMS` (with `scripts/make-demo-audiobooks.sh`), `GLIR_DEMO_PODCASTS`, `GLIR_DEMO_M9` (Genius tour), `GLIR_DEMO_AB`, `GLIR_DEMO_MINI`, `GLIR_DEMO_SCRIPT=<file.applescript>`, `GLIR_DEMO_SETTINGS_LIBRARY=1` with `GLIR_DEMO_SNAPSHOT=<png>` (Settings ▸ Library with a made-up path). `scripts/make-screenshots.sh` regenerates `docs/images/` from demo data. To test a throwaway copy without touching `build/Glir.app`: `GLIR_APP_OUT=/tmp/x/Glir.app GLIR_BUNDLE_ID=local.alex.glir.test scripts/build-app.sh release`.
 
 ## AppleScript
 Glir ships a scripting dictionary (`Resources/Glir.sdef`):

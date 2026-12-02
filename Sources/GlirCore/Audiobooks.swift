@@ -467,7 +467,7 @@ public enum JunkCleaner {
     public static func isJunk(_ name: String) -> Bool {
         let l = name.lowercased()
         if l == ".ds_store" || l == "thumbs.db" || l == "desktop.ini" || l.hasPrefix("._") { return true }
-        return (l.hasPrefix(".glir-") || l.hasPrefix(".crate-")) && l.hasSuffix(".tmp")
+        return l.hasPrefix(".glir-") && l.hasSuffix(".tmp")
     }
 
     /// Removes junk files under `folder`; returns how many, and the folders they were in.

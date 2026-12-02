@@ -148,24 +148,11 @@ final class SyncTests: XCTestCase {
         XCTAssertFalse(SyncManifest().belongsToAnotherLibrary("LIB-B"), "an empty device belongs to nobody")
     }
 
-    func testLegacyCrateFolderIsUsedThenMigrated() throws {
-        let legacy = volume.appendingPathComponent(".crate")
-        try FileManager.default.createDirectory(at: legacy, withIntermediateDirectories: true)
-        try JSONEncoder.glir.encode(DeviceIdentity(name: "Old", profileId: "innioasis-y2")).write(to: legacy.appendingPathComponent("device.json"))
-        XCTAssertEqual(DeviceIdentity.read(volume: volume)?.name, "Old", "pre-rename devices are still recognized")
-        let a = try makeTrack(1, "Alpha", n: 1)
-        _ = try sync([a], settings: DeviceSettings())
-        XCTAssertFalse(FileManager.default.fileExists(atPath: legacy.path))
-        XCTAssertEqual(DeviceIdentity.read(volume: volume)?.name, "Old")
-        XCTAssertEqual(SyncManifest.read(volume: volume).tracks.count, 1)
-    }
-
     func testStaleTempFilesRemoved() throws {
         let dir = volume.appendingPathComponent("Music/Band/Record")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        for n in [".crate-ABC.tmp", ".glir-DEF.tmp", "keep-me.tmp"] { FileManager.default.createFile(atPath: dir.appendingPathComponent(n).path, contents: Data([1])) }
+        for n in [".glir-DEF.tmp", "keep-me.tmp"] { FileManager.default.createFile(atPath: dir.appendingPathComponent(n).path, contents: Data([1])) }
         _ = try sync([try makeTrack(1, "Alpha", n: 1)], settings: DeviceSettings())
-        XCTAssertFalse(FileManager.default.fileExists(atPath: dir.appendingPathComponent(".crate-ABC.tmp").path))
         XCTAssertFalse(FileManager.default.fileExists(atPath: dir.appendingPathComponent(".glir-DEF.tmp").path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: dir.appendingPathComponent("keep-me.tmp").path))
     }

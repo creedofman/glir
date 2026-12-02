@@ -18,16 +18,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private var notifier: SongNotifier!
     var statusItem: StatusItemController!
 
-    /// Carries settings over from when the app was called Crate (bundle id local.alex.crate).
-    private func migrateDefaults() {
-        let d = UserDefaults.standard
-        guard !d.bool(forKey: "migratedFromCrate"), let old = UserDefaults(suiteName: "local.alex.crate") else { return }
-        for key in ["encoder", "cdAction", "ejectAfterImport", "acoustIDKey", "volume", "sidebarWidth"] {
-            if d.object(forKey: key) == nil, let v = old.object(forKey: key) { d.set(v, forKey: key) }
-        }
-        d.set(true, forKey: "migratedFromCrate")
-    }
-
     @objc func nextChapter(_ sender: Any?) { player.nextChapter() }
     @objc func previousChapter(_ sender: Any?) { player.previousChapter() }
     @objc func showChapters(_ sender: Any?) {
@@ -38,9 +28,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     @objc func syncAllDevices(_ sender: Any?) { devices.syncAll() }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        migrateDefaults()
         // Holding Option at launch chooses another library (not while testing with GLIR_LIBRARY_ROOT).
         if !LibraryPaths.isTestMode, NSEvent.modifierFlags.contains(.option) { Housekeeping.chooseLibraryAtLaunch() }
+        if !LibraryPaths.isTestMode, !Housekeeping.resolveUnavailableCustomRoot() { NSApp.terminate(nil); return }
         log("launch; library root = \(LibraryPaths.root.path)")
         NSApp.appearance = NSAppearance(named: .aqua)
         do {
@@ -84,6 +74,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         outputMenu = OutputMenuDelegate(player: player)
         buildMenu()
         mainWindow.showWindow(nil)
+        // Demo: open Settings (GLIR_SETTINGS_TAB=<tab>, or GLIR_DEMO_SETTINGS_LIBRARY=1 for the Library tab with a made-up path) and snapshot it to GLIR_DEMO_SNAPSHOT.
+        let envv = ProcessInfo.processInfo.environment
+        if envv["GLIR_DEMO_SETTINGS_LIBRARY"] == "1" || envv["GLIR_SETTINGS_TAB"] != nil, let out = envv["GLIR_DEMO_SNAPSHOT"] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+                guard let self else { return }
+                self.mainWindow.showSettings(nil)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                    if let w = self.mainWindow.settingsWindow.window { self.snapshot(w, to: URL(fileURLWithPath: out)) }
+                    log("demo done")
+                }
+            }
+        }
         xmlUpdater = LibraryXMLUpdater(store: store)
         mainWindow.housekeeping.xmlUpdater = xmlUpdater
         xmlUpdater.start()

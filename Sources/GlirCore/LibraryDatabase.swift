@@ -20,16 +20,17 @@ public enum LibraryPaths {
 
     /// Preference key holding the library folder chosen at launch (Option held); absent = the default.
     public static let customRootKey = "libraryRoot"
-    public static var customRootPath: String? {
-        guard let p = UserDefaults.standard.string(forKey: customRootKey), !p.isEmpty else { return nil }
+    public static var customRootPath: String? { customRootPath(in: .standard) }
+    public static func customRootPath(in defaults: UserDefaults) -> String? {
+        guard let p = defaults.string(forKey: customRootKey), !p.isEmpty else { return nil }
         return p
     }
     /// Remembers a library folder for next launch (nil returns to the default).
-    public static func setCustomRoot(_ url: URL?) {
+    public static func setCustomRoot(_ url: URL?, in defaults: UserDefaults = .standard) {
         if let u = url, u.standardizedFileURL.path != defaultRoot.standardizedFileURL.path {
-            UserDefaults.standard.set(u.standardizedFileURL.path, forKey: customRootKey)
+            defaults.set(u.standardizedFileURL.path, forKey: customRootKey)
         } else {
-            UserDefaults.standard.removeObject(forKey: customRootKey)
+            defaults.removeObject(forKey: customRootKey)
         }
     }
     /// Whether a folder already holds a Glir library.
@@ -56,23 +57,7 @@ public enum LibraryPaths {
     }
 
     public static func ensureExists() throws {
-        migrateFromCrate()
         try FileManager.default.createDirectory(at: media, withIntermediateDirectories: true)
-    }
-
-    /// One-time move of a library created when the app was called Crate (~/Music/Crate).
-    public static func migrateFromCrate() {
-        guard ProcessInfo.processInfo.environment["GLIR_LIBRARY_ROOT"] == nil, customRootPath == nil else { return }
-        let fm = FileManager.default
-        let old = fm.homeDirectoryForCurrentUser.appendingPathComponent("Music/Crate", isDirectory: true)
-        if !fm.fileExists(atPath: root.path), fm.fileExists(atPath: old.path) {
-            try? fm.moveItem(at: old, to: root)
-        }
-        for suffix in ["", "-wal", "-shm"] {
-            let o = root.appendingPathComponent("Crate Library.sqlite" + suffix)
-            let n = root.appendingPathComponent("Glir Library.sqlite" + suffix)
-            if fm.fileExists(atPath: o.path), !fm.fileExists(atPath: n.path) { try? fm.moveItem(at: o, to: n) }
-        }
     }
 }
 

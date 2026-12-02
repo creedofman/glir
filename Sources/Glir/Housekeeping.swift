@@ -243,6 +243,33 @@ final class Housekeeping: NSObject {
 
     // MARK: Multiple libraries
 
+    /// Asks for a folder holding a Glir library; offers to create one if the folder has none. Nil if cancelled.
+    static func pickExistingLibrary() -> URL? {
+        let p = NSOpenPanel()
+        p.canChooseDirectories = true; p.canChooseFiles = false; p.canCreateDirectories = true
+        p.prompt = "Choose"
+        p.message = "Choose a folder that holds a Glir library"
+        guard p.runModal() == .OK, let url = p.url else { return nil }
+        if !LibraryPaths.isLibrary(url) {
+            let b = NSAlert()
+            b.messageText = "There's no Glir library in “\(url.lastPathComponent)”"
+            b.informativeText = "Create a new, empty library there?"
+            b.addButton(withTitle: "Create Library"); b.addButton(withTitle: "Cancel")
+            guard b.runModal() == .alertFirstButtonReturn else { return nil }
+        }
+        return url
+    }
+
+    /// Asks for (or lets the user create) a folder for a new library. Nil if cancelled.
+    static func pickNewLibraryFolder() -> URL? {
+        let p = NSOpenPanel()
+        p.canChooseDirectories = true; p.canChooseFiles = false; p.canCreateDirectories = true
+        p.prompt = "Create"
+        p.message = "Choose or create a folder for the new library"
+        guard p.runModal() == .OK, let url = p.url else { return nil }
+        return url
+    }
+
     /// Shown at launch with Option held: pick another library folder, create a new one, or return to the default.
     static func chooseLibraryAtLaunch() {
         NSApp.activate(ignoringOtherApps: true)
@@ -254,28 +281,33 @@ final class Housekeeping: NSObject {
         a.addButton(withTitle: LibraryPaths.customRootPath == nil ? "Cancel" : "Use Default Library")
         switch a.runModal() {
         case .alertFirstButtonReturn:
-            let p = NSOpenPanel()
-            p.canChooseDirectories = true; p.canChooseFiles = false; p.canCreateDirectories = true
-            p.prompt = "Choose"
-            p.message = "Choose a folder that holds a Glir library"
-            guard p.runModal() == .OK, let url = p.url else { return }
-            if !LibraryPaths.isLibrary(url) {
-                let b = NSAlert()
-                b.messageText = "There's no Glir library in “\(url.lastPathComponent)”"
-                b.informativeText = "Create a new, empty library there?"
-                b.addButton(withTitle: "Create Library"); b.addButton(withTitle: "Cancel")
-                guard b.runModal() == .alertFirstButtonReturn else { return }
-            }
-            LibraryPaths.setCustomRoot(url)
+            if let url = pickExistingLibrary() { LibraryPaths.setCustomRoot(url) }
         case .alertSecondButtonReturn:
-            let p = NSOpenPanel()
-            p.canChooseDirectories = true; p.canChooseFiles = false; p.canCreateDirectories = true
-            p.prompt = "Create"
-            p.message = "Choose or create a folder for the new library"
-            guard p.runModal() == .OK, let url = p.url else { return }
-            LibraryPaths.setCustomRoot(url)
+            if let url = pickNewLibraryFolder() { LibraryPaths.setCustomRoot(url) }
         default:
             if LibraryPaths.customRootPath != nil { LibraryPaths.setCustomRoot(nil) }
         }
+    }
+
+    /// At launch: if the remembered library folder is missing (e.g. an external drive that isn't connected),
+    /// ask instead of silently creating an empty library there. Returns false if the user chose Quit.
+    static func resolveUnavailableCustomRoot() -> Bool {
+        while case .unavailable(let path, let volume) = LibraryPaths.customRootStatus() {
+            NSApp.activate(ignoringOtherApps: true)
+            let a = NSAlert()
+            a.alertStyle = .warning
+            a.messageText = "Glir can't find its library"
+            a.informativeText = (volume.map { "The volume “\($0)” isn't connected.\n\n" } ?? "")
+                + "Your library is set to:\n\(path)\n\nConnect the drive and quit and reopen Glir, or choose another library. Your music isn't changed either way."
+            a.addButton(withTitle: "Use Default Library")
+            a.addButton(withTitle: "Choose…")
+            a.addButton(withTitle: "Quit")
+            switch a.runModal() {
+            case .alertFirstButtonReturn: LibraryPaths.setCustomRoot(nil)
+            case .alertSecondButtonReturn: if let url = pickExistingLibrary() { LibraryPaths.setCustomRoot(url) }
+            default: return false
+            }
+        }
+        return true
     }
 }

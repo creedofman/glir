@@ -26,6 +26,7 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
     private let store: LibraryStore
     private let sharing = SharingSettingsPane()
     private let lookup = LookupSettingsPane()
+    private let libraryPane = LibrarySettingsPane()
 
     init(store: LibraryStore) {
         self.store = store
@@ -139,7 +140,13 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         share.view = sharing.build()
         let lookupTab = NSTabViewItem(identifier: "lookup"); lookupTab.label = "Lookup"
         lookupTab.view = lookup.build()
-        tabs.addTabViewItem(general); tabs.addTabViewItem(share); tabs.addTabViewItem(lookupTab)
+        libraryPane.store = store
+        libraryPane.window = window
+        let libraryTab = NSTabViewItem(identifier: "library"); libraryTab.label = "Library"
+        libraryTab.view = libraryPane.build()
+        tabs.addTabViewItem(general); tabs.addTabViewItem(libraryTab); tabs.addTabViewItem(share); tabs.addTabViewItem(lookupTab)
+        let wanted = ProcessInfo.processInfo.environment["GLIR_SETTINGS_TAB"]
+        if wanted == "library" || ProcessInfo.processInfo.environment["GLIR_DEMO_SETTINGS_LIBRARY"] == "1" { tabs.selectTabViewItem(libraryTab) }
         if ProcessInfo.processInfo.environment["GLIR_SETTINGS_TAB"] == "lookup" { tabs.selectTabViewItem(lookupTab) }
         window!.contentView = tabs
         if ProcessInfo.processInfo.environment["GLIR_SETTINGS_TAB"] == "sharing" { tabs.selectTabViewItem(share) }
@@ -175,6 +182,7 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         load()
         sharing.load()
         lookup.load()
+        libraryPane.load()
         if window?.isVisible != true { window?.center() }
         super.showWindow(sender)
     }

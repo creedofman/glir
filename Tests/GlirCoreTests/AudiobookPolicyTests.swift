@@ -211,7 +211,7 @@ final class AudiobookPolicyTests: XCTestCase {
     // MARK: cleanup and clashes
 
     func testJunkNames() {
-        for n in [".DS_Store", "._Book.m4a", "Thumbs.db", "desktop.ini", ".glir-ABC.tmp", ".crate-1.tmp"] { XCTAssertTrue(JunkCleaner.isJunk(n), n) }
+        for n in [".DS_Store", "._Book.m4a", "Thumbs.db", "desktop.ini", ".glir-ABC.tmp"] { XCTAssertTrue(JunkCleaner.isJunk(n), n) }
         for n in ["Book.m4a", "cover.jpg", "Book.chapters.txt", ".hidden", "notes.tmp"] { XCTAssertFalse(JunkCleaner.isJunk(n), n) }
     }
 

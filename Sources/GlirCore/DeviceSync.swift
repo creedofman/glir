@@ -100,28 +100,8 @@ public struct DeviceIdentity: Codable, Equatable {
         created = Date()
     }
 
-    /// `.glir` on the device; devices set up before the rename still have `.crate`, which is used until migrated.
-    static func metaFolder(_ root: URL) -> URL {
-        let fm = FileManager.default
-        let current = root.appendingPathComponent(".glir", isDirectory: true)
-        if fm.fileExists(atPath: current.path) { return current }
-        let legacy = root.appendingPathComponent(legacyFolderName, isDirectory: true)
-        if fm.fileExists(atPath: legacy.path) { return legacy }
-        return current
-    }
-
-    /// The folder name used when the app was called Crate.
-    static let legacyFolderName = ".crate"
-
-    /// Renames a pre-rename `.crate` folder to `.glir` (done when Glir next writes to the device).
-    public static func migrateLegacyFolder(volume root: URL) {
-        let fm = FileManager.default
-        let legacy = root.appendingPathComponent(legacyFolderName, isDirectory: true)
-        let current = root.appendingPathComponent(".glir", isDirectory: true)
-        guard fm.fileExists(atPath: legacy.path), !fm.fileExists(atPath: current.path) else { return }
-        try? fm.moveItem(at: legacy, to: current)
-        AppleDouble.remove(for: legacy)
-    }
+    /// The metadata folder on the device.
+    static func metaFolder(_ root: URL) -> URL { root.appendingPathComponent(".glir", isDirectory: true) }
 
     public static func read(volume root: URL) -> DeviceIdentity? {
         guard let d = try? Data(contentsOf: metaFolder(root).appendingPathComponent("device.json")) else { return nil }
@@ -129,7 +109,6 @@ public struct DeviceIdentity: Codable, Equatable {
     }
 
     public func write(volume root: URL) throws {
-        Self.migrateLegacyFolder(volume: root)
         let meta = Self.metaFolder(root)
         try FileManager.default.createDirectory(at: meta, withIntermediateDirectories: true)
         try JSONEncoder.glir.encode(self).write(to: meta.appendingPathComponent("device.json"))
@@ -606,7 +585,6 @@ public final class SyncEngine: @unchecked Sendable {
             let needed = plan.bytesToCopy - plan.bytesToFree
             if needed > avail - 50_000_000 { throw SyncError.notEnoughSpace(needed: needed, available: avail) }
         }
-        DeviceIdentity.migrateLegacyFolder(volume: root)
         try DeviceMarkers.ensure(volume: root)
         for folder in profile.managedFolders { removeStaleTempFiles(in: root.appendingPathComponent(folder)) }
         let total = plan.deletions.count + plan.copies.count + 1
@@ -775,13 +753,13 @@ public final class SyncEngine: @unchecked Sendable {
         return manifest
     }
 
-    /// Half-written copies left by an interrupted sync (ours only: ".glir-…tmp", or ".crate-…tmp" from before the rename).
+    /// Half-written copies left by an interrupted sync (ours only: ".glir-…tmp").
     func removeStaleTempFiles(in folder: URL) {
         let fm = FileManager.default
         guard let e = fm.enumerator(at: folder, includingPropertiesForKeys: nil) else { return }
         while let u = e.nextObject() as? URL {
             let n = u.lastPathComponent
-            if (n.hasPrefix(".glir-") || n.hasPrefix(".crate-") || n.hasPrefix("._.glir-") || n.hasPrefix("._.crate-")) && n.hasSuffix(".tmp") {
+            if (n.hasPrefix(".glir-") || n.hasPrefix("._.glir-")) && n.hasSuffix(".tmp") {
                 try? fm.removeItem(at: u)
             }
         }

@@ -256,3 +256,110 @@ final class BackupAndWatchTests: XCTestCase {
         XCTAssertTrue(AutoAddFolder.scan(watch, now: Date().addingTimeInterval(10)).ready.isEmpty)
     }
 }
+
+final class LibraryLocationTests: XCTestCase {
+    private var tmp: URL!
+    override func setUpWithError() throws {
+        tmp = FileManager.default.temporaryDirectory.appendingPathComponent("glir-loc-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+    }
+    override func tearDown() { try? FileManager.default.removeItem(at: tmp) }
+
+    private func makeLibrary(_ name: String = "lib") throws -> URL {
+        let lib = tmp.appendingPathComponent(name, isDirectory: true)
+        let album = lib.appendingPathComponent("Media/Band/Record", isDirectory: true)
+        try FileManager.default.createDirectory(at: album, withIntermediateDirectories: true)
+        try Data(repeating: 1, count: 1000).write(to: album.appendingPathComponent("a.mp3"))
+        try Data(repeating: 2, count: 500).write(to: album.appendingPathComponent("b.mp3"))
+        try Data("db".utf8).write(to: lib.appendingPathComponent("Glir Library.sqlite"))
+        try Data("wal".utf8).write(to: lib.appendingPathComponent("Glir Library.sqlite-wal"))
+        try Data("id".utf8).write(to: lib.appendingPathComponent(".library-id"))
+        return lib
+    }
+
+    func testSetCustomRootAndStatus() throws {
+        let d = UserDefaults(suiteName: "glir-test-\(UUID().uuidString)")!
+        XCTAssertNil(LibraryPaths.customRootPath(in: d))
+        XCTAssertEqual(LibraryPaths.customRootStatus(path: nil), .notSet)
+        LibraryPaths.setCustomRoot(tmp, in: d)
+        XCTAssertEqual(LibraryPaths.customRootPath(in: d), tmp.standardizedFileURL.path)
+        LibraryPaths.setCustomRoot(LibraryPaths.defaultRoot, in: d)
+        XCTAssertNil(LibraryPaths.customRootPath(in: d), "the default location is stored as no custom root")
+        LibraryPaths.setCustomRoot(tmp, in: d)
+        LibraryPaths.setCustomRoot(nil, in: d)
+        XCTAssertNil(LibraryPaths.customRootPath(in: d))
+    }
+
+    func testCustomRootStatus() {
+        XCTAssertEqual(LibraryPaths.customRootStatus(path: tmp.path), .available(tmp.path))
+        let missing = tmp.appendingPathComponent("gone").path
+        XCTAssertEqual(LibraryPaths.customRootStatus(path: missing), .unavailable(path: missing, volume: nil))
+        let ext = "/Volumes/GlirNoSuchDrive\(UUID().uuidString.prefix(6))/Music/Glir"
+        XCTAssertEqual(LibraryPaths.customRootStatus(path: ext), .unavailable(path: ext, volume: String(ext.split(separator: "/")[1])))
+        let file = tmp.appendingPathComponent("f"); FileManager.default.createFile(atPath: file.path, contents: Data([1]))
+        if case .unavailable = LibraryPaths.customRootStatus(path: file.path) {} else { XCTFail("a file isn't a library folder") }
+    }
+
+    func testPlanCountsAndSkipsWal() throws {
+        let lib = try makeLibrary()
+        let plan = try LibraryMove.plan(source: lib, destination: tmp.appendingPathComponent("dest"))
+        XCTAssertTrue(plan.createsDestination)
+        XCTAssertEqual(plan.fileCount, 4)   // a, b, db, .library-id (no -wal)
+        XCTAssertEqual(plan.totalBytes, 1000 + 500 + 2 + 2)
+    }
+
+    func testPlanRefusals() throws {
+        let lib = try makeLibrary()
+        XCTAssertThrowsError(try LibraryMove.plan(source: lib, destination: lib)) { XCTAssertEqual($0 as? LibraryMove.MoveError, .sameFolder) }
+        XCTAssertThrowsError(try LibraryMove.plan(source: lib, destination: lib.appendingPathComponent("Media/x"))) { XCTAssertEqual($0 as? LibraryMove.MoveError, .destinationInsideSource) }
+        XCTAssertThrowsError(try LibraryMove.plan(source: lib, destination: tmp)) { XCTAssertEqual($0 as? LibraryMove.MoveError, .sourceInsideDestination) }
+        let full = tmp.appendingPathComponent("full"); try FileManager.default.createDirectory(at: full, withIntermediateDirectories: true)
+        FileManager.default.createFile(atPath: full.appendingPathComponent("x").path, contents: Data([1]))
+        XCTAssertThrowsError(try LibraryMove.plan(source: lib, destination: full)) { XCTAssertEqual($0 as? LibraryMove.MoveError, .destinationNotEmpty) }
+        XCTAssertThrowsError(try LibraryMove.plan(source: tmp.appendingPathComponent("nope"), destination: tmp.appendingPathComponent("d"))) { XCTAssertEqual($0 as? LibraryMove.MoveError, .sourceMissing) }
+        let empty = tmp.appendingPathComponent("empty"); try FileManager.default.createDirectory(at: empty, withIntermediateDirectories: true)
+        XCTAssertFalse(try LibraryMove.plan(source: lib, destination: empty).createsDestination)
+    }
+
+    func testFreeSpaceCheck() throws {
+        XCTAssertTrue(LibraryMove.hasRoom(needed: 1000, available: 1000 + LibraryMove.spaceMargin))
+        XCTAssertFalse(LibraryMove.hasRoom(needed: 1000, available: 1000 + LibraryMove.spaceMargin - 1))
+        let plan = try LibraryMove.plan(source: try makeLibrary(), destination: tmp.appendingPathComponent("d"))
+        XCTAssertNoThrow(try LibraryMove.checkSpace(plan, available: 10_000_000_000))
+        XCTAssertThrowsError(try LibraryMove.checkSpace(plan, available: 100)) {
+            XCTAssertEqual($0 as? LibraryMove.MoveError, .notEnoughSpace(needed: plan.totalBytes, available: 100))
+        }
+        XCTAssertNotNil(LibraryMove.availableBytes(at: tmp.appendingPathComponent("not/yet/there")))
+    }
+
+    func testCopyVerifiesAndLeavesOriginal() throws {
+        let lib = try makeLibrary(), dest = tmp.appendingPathComponent("dest")
+        let plan = try LibraryMove.plan(source: lib, destination: dest)
+        var hooked = false, last: Int64 = 0
+        try LibraryMove.copy(plan, beforeDatabaseCopy: { hooked = true }, progress: { last = $0 })
+        XCTAssertTrue(hooked); XCTAssertEqual(last, plan.totalBytes)
+        XCTAssertEqual(try Data(contentsOf: dest.appendingPathComponent("Media/Band/Record/a.mp3")).count, 1000)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: dest.appendingPathComponent(".library-id").path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dest.appendingPathComponent("Glir Library.sqlite-wal").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: lib.appendingPathComponent("Media/Band/Record/a.mp3").path), "the original is untouched")
+        XCTAssertTrue(LibraryPaths.isLibrary(dest))
+        // Verification catches a damaged copy.
+        try Data([9]).write(to: dest.appendingPathComponent("Media/Band/Record/b.mp3"))
+        XCTAssertThrowsError(try LibraryMove.verify(plan))
+    }
+
+    func testCancelledCopyLeavesNothingBehind() throws {
+        let lib = try makeLibrary(), dest = tmp.appendingPathComponent("dest")
+        var n = 0
+        XCTAssertThrowsError(try LibraryMove.copy(try LibraryMove.plan(source: lib, destination: dest), shouldCancel: { n += 1; return n > 3 })) {
+            XCTAssertEqual($0 as? LibraryMove.MoveError, .cancelled)
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dest.path), "a destination we created is removed again")
+        let empty = tmp.appendingPathComponent("empty"); try FileManager.default.createDirectory(at: empty, withIntermediateDirectories: true)
+        n = 0
+        XCTAssertThrowsError(try LibraryMove.copy(try LibraryMove.plan(source: lib, destination: empty), shouldCancel: { n += 1; return n > 3 }))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: empty.path))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: empty.path), [], "an existing empty destination is emptied again")
+        XCTAssertEqual(try LibraryMove.plan(source: lib, destination: dest).fileCount, 4, "the original is intact")
+    }
+}
