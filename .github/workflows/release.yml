@@ -35,7 +35,14 @@ jobs:
           restore-keys: spm-${{ runner.os }}-
       - name: Test
         run: swift test
+      - name: Cache bundled tools
+        id: tools-cache
+        uses: actions/cache@v4
+        with:
+          path: vendor
+          key: tools-${{ hashFiles('vendor/ffmpeg.sha256', 'vendor/sources.sha256', 'scripts/fetch-ffmpeg.sh', 'scripts/fetch-fpcalc.sh') }}
       - name: Fetch bundled tools
+        if: steps.tools-cache.outputs.cache-hit != 'true'
         run: |
           scripts/fetch-ffmpeg.sh
           scripts/fetch-fpcalc.sh
