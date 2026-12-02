@@ -9,6 +9,14 @@ release, put them under `## [Unreleased]` and rename the heading when you tag.
 
 ## [Unreleased]
 
+## [0.1.5] - 2026-12-02
+
+Maintenance release. There are no changes to the app itself.
+
+### 🔧 Changed
+- Release builds now run in a protected GitHub environment that needs maintainer approval, with signing keys stored as environment secrets.
+- Release notes are generated from this changelog.
+
 ## [0.1.4] - 2026-12-02
 
 First public release: a Mac music and audiobook player and library manager in the spirit of classic iTunes,
@@ -64,5 +72,6 @@ with first-class support for the Innioasis Y2 player.
 - Move Library copies the library while Glir is open: stop playback and avoid edits while it runs.
 - Not included: iTunes Store, Apple Music, DAAP sharing and App Intents.
 
-[Unreleased]: https://github.com/creedofman/glir/compare/v0.1.4...HEAD
+[Unreleased]: https://github.com/creedofman/glir/compare/v0.1.5...HEAD
+[0.1.5]: https://github.com/creedofman/glir/compare/v0.1.4...v0.1.5
 [0.1.4]: https://github.com/creedofman/glir/releases/tag/v0.1.4
