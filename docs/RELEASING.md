@@ -62,3 +62,13 @@ Download the DMG from Releases, open it, drag Glir to Applications, launch it. G
 
 ## Later milestone: TestFlight / Mac App Store
 Not part of this pipeline. It needs the App Sandbox (a different entitlements file with user-selected file access, network client/server, removable volumes), a different certificate pair (Apple Distribution + installer), bundled tools signed with inherited sandbox entitlements (or replaced by AVFoundation), an App Store Connect record, and `xcrun altool`/Transporter upload. Treat it as its own project once the Developer ID releases are stable.
+
+## Release approval and protections
+
+- The release job runs in the GitHub environment `release`. It only accepts `v*` tags and waits for the maintainer to
+  approve the run (Actions tab, "Review deployments") before it can use the signing and notarization secrets.
+- Only the maintainer can create, move or delete `v*` tags (tag ruleset), and `main` requires a pull request and a passing `test` check
+  (the maintainer can bypass).
+- For the strongest protection, store the signing secrets as **environment** secrets on `release`
+  (`gh secret set NAME --env release`) and delete the repository-level copies.
+- Release notes come from `CHANGELOG.md` (the section for the tagged version); see `scripts/release-notes.sh`.

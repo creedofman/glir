@@ -14,6 +14,7 @@ concurrency:
 jobs:
   release:
     runs-on: macos-15
+    environment: release   # protected environment: tag-only, requires maintainer approval
     timeout-minutes: 60
     env:
       GLIR_BUNDLE_ID: ${{ vars.BUNDLE_ID || 'local.user.glir' }}
