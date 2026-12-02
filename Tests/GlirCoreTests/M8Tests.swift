@@ -34,7 +34,7 @@ final class M8Tests: XCTestCase {
     }
 
     func testKeychainRoundTrip() {
-        let k = KeychainSecretStore(service: "local.alex.glir.test-" + UUID().uuidString)
+        let k = KeychainSecretStore(service: "local.user.glir.test-" + UUID().uuidString)
         k.set("abc", for: "x")
         XCTAssertEqual(k.get("x"), "abc")
         k.set("def", for: "x")

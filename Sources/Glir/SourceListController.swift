@@ -16,8 +16,8 @@ enum Source: Equatable {
 }
 
 extension NSPasteboard.PasteboardType {
-    static let trackID = NSPasteboard.PasteboardType("local.alex.glir.track-id")
-    static let playlistID = NSPasteboard.PasteboardType("local.alex.glir.playlist-id")
+    static let trackID = NSPasteboard.PasteboardType("local.user.glir.track-id")
+    static let playlistID = NSPasteboard.PasteboardType("local.user.glir.playlist-id")
 }
 
 final class SourceNode: NSObject {

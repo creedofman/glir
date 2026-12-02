@@ -4,7 +4,7 @@
 #   --universal   build arm64 + x86_64 in one binary (SwiftPM multi-arch; used for releases)
 # Environment:
 #   GLIR_APP_OUT       output bundle path (default build/Glir.app)
-#   GLIR_BUNDLE_ID     bundle identifier (default local.alex.glir)
+#   GLIR_BUNDLE_ID     bundle identifier (default local.user.glir)
 #   GLIR_VERSION       version, e.g. 1.2.3 (default: git describe, else 0.0.0-dev)
 #   GLIR_BUILD         build number (default: git commit count)
 #   GLIR_SIGN_IDENTITY Developer ID Application identity; unset = ad-hoc signing
@@ -28,7 +28,7 @@ BIN="$(swift build -c "$CONFIG" ${ARCHS[@]+"${ARCHS[@]}"} --show-bin-path)/Glir"
 [ -x "$BIN" ] || { echo "BUILD FAILED"; exit 1; }
 # GLIR_APP_OUT / GLIR_BUNDLE_ID let a throwaway test copy be built elsewhere without touching build/Glir.app
 APP="${GLIR_APP_OUT:-build/Glir.app}"
-BUNDLE_ID="${GLIR_BUNDLE_ID:-local.alex.glir}"
+BUNDLE_ID="${GLIR_BUNDLE_ID:-local.user.glir}"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/Glir"
 # AppleScript dictionary (Glir.sdef; see README ▸ Scripting)

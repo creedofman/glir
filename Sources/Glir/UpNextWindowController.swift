@@ -2,7 +2,7 @@ import AppKit
 import GlirCore
 
 private extension NSPasteboard.PasteboardType {
-    static let upNextRow = NSPasteboard.PasteboardType("local.alex.glir.upnextrow")
+    static let upNextRow = NSPasteboard.PasteboardType("local.user.glir.upnextrow")
 }
 
 /// Controls ▸ Show Up Next: the explicit queue, with drag-to-reorder and remove.

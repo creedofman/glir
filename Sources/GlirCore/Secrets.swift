@@ -19,10 +19,10 @@ public final class InMemorySecretStore: SecretStore, @unchecked Sendable {
     }
 }
 
-/// macOS Keychain (generic passwords, service `local.alex.glir`).
+/// macOS Keychain (generic passwords, service `local.user.glir`).
 public final class KeychainSecretStore: SecretStore, @unchecked Sendable {
     public let service: String
-    public init(service: String = "local.alex.glir") { self.service = service }
+    public init(service: String = "local.user.glir") { self.service = service }
 
     private func query(_ key: String) -> [CFString: Any] {
         [kSecClass: kSecClassGenericPassword, kSecAttrService: service, kSecAttrAccount: key]

@@ -578,7 +578,7 @@ final class AlbumGridController: NSViewController, NSCollectionViewDataSource, N
 
 extension NSPasteboard.PasteboardType {
     /// Comma-separated track ids (whole albums dragged from the grid).
-    static let trackIDList = NSPasteboard.PasteboardType("local.alex.glir.track-id-list")
+    static let trackIDList = NSPasteboard.PasteboardType("local.user.glir.track-id-list")
 }
 
 /// Reads dropped track ids from either pasteboard type.

@@ -28,8 +28,8 @@ final class LibraryStore {
     private var resolvedCache: [Int64: [Int64]]?
     let viewOptions: ViewOptionsStore = {
         if LibraryPaths.isTestMode {
-            let d = UserDefaults(suiteName: "local.alex.glir.test-viewoptions")!
-            d.removePersistentDomain(forName: "local.alex.glir.test-viewoptions")
+            let d = UserDefaults(suiteName: "local.user.glir.test-viewoptions")!
+            d.removePersistentDomain(forName: "local.user.glir.test-viewoptions")
             return ViewOptionsStore(defaults: d)
         }
         return ViewOptionsStore()

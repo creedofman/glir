@@ -174,7 +174,7 @@ final class Housekeeping: NSObject {
     // MARK: Backup
 
     static func currentSettings() -> [String: Any] {
-        var d = UserDefaults.standard.persistentDomain(forName: Bundle.main.bundleIdentifier ?? "local.alex.glir") ?? [:]
+        var d = UserDefaults.standard.persistentDomain(forName: Bundle.main.bundleIdentifier ?? "local.user.glir") ?? [:]
         d.removeValue(forKey: LibraryPaths.customRootKey)
         return d
     }

@@ -16,7 +16,7 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 60
     env:
-      GLIR_BUNDLE_ID: ${{ vars.BUNDLE_ID || 'local.alex.glir' }}
+      GLIR_BUNDLE_ID: ${{ vars.BUNDLE_ID || 'local.user.glir' }}
       HAVE_SIGNING: ${{ secrets.MACOS_CERT_P12_BASE64 != '' && secrets.MACOS_CERT_PASSWORD != '' && (secrets.SIGN_IDENTITY != '' || vars.SIGN_IDENTITY != '') }}
       HAVE_NOTARY: ${{ secrets.NOTARY_KEY_P8_BASE64 != '' && vars.NOTARY_KEY_ID != '' && vars.NOTARY_ISSUER_ID != '' }}
     steps:

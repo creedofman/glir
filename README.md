@@ -94,10 +94,10 @@ The build is ad-hoc signed for running on your own Mac. Without the fetch script
 | Library database | `~/Music/Glir/Glir Library.sqlite` |
 | Per-device sync settings | `~/Music/Glir/Devices/<device-id>.json` |
 | On each device | `/.glir/device.json` (identity), `/.glir/manifest.json` (every file Glir put there), `/.metadata_never_index` |
-| Settings | macOS preferences domain `local.alex.glir` |
-| Secrets (sharing password / web PIN, AcoustID and Hardcover keys) | macOS Keychain, service `local.alex.glir` |
+| Settings | macOS preferences domain `local.user.glir` |
+| Secrets (sharing password / web PIN, AcoustID and Hardcover keys) | macOS Keychain, service `local.user.glir` |
 
-(The `local.alex` prefix is the default bundle identifier; builds from your own fork can set `GLIR_BUNDLE_ID`.)
+(The `local.user` prefix is the default bundle identifier; builds from your own fork can set `GLIR_BUNDLE_ID`.)
 
 ### Library location
 Glir creates `~/Music/Glir` on first run. To keep the library somewhere else (for example an external drive), use **Settings ▸ Library**: it shows the current folder, with *Show in Finder*, *Choose Library…* (an existing library, or an empty folder to start a new one), *Create New Library…*, *Use Default Library* (only when a custom folder is set) and *Move Library…*. Move copies the whole library to an empty folder after checking free space, verifies the copy, and only then asks whether to put the original in the Trash; a failed or cancelled move leaves the original untouched and removes the partial copy. After any change Glir offers to relaunch. Holding Option while Glir starts offers the same choices before the library opens. If the chosen folder is missing at launch (drive not connected), Glir asks whether to use the default library, choose another, or quit, rather than creating a new empty library there. The setting is disabled when `GLIR_LIBRARY_ROOT` is set.
@@ -162,7 +162,7 @@ Per [Innioasis's audiobook guide](https://www.innioasis.com/a/docs/y2/audiobook-
 | `docs/` | Releasing, contributing, screenshots |
 
 ### Development harness
-`GLIR_LIBRARY_ROOT=/tmp/x` runs against a throwaway library. In that mode real devices are ignored, except one named with `GLIR_DEMO_DEVICE`. Other hooks: `GLIR_IMPORT`, `GLIR_PLAY`, `GLIR_SNAPSHOT` (window-only PNG), `GLIR_DEMO_DIR`, `GLIR_DEMO_CD` (with `scripts/make-fake-cd.sh`), `GLIR_DEMO_LOOKUP`, `GLIR_DEMO_BOOKLOOKUP` (with `GLIR_LOOKUP_STUB`), `GLIR_DEMO_INFO`, `GLIR_DEMO_ALBUMS` (with `scripts/make-demo-audiobooks.sh`), `GLIR_DEMO_PODCASTS`, `GLIR_DEMO_M9` (Genius tour), `GLIR_DEMO_AB`, `GLIR_DEMO_MINI`, `GLIR_DEMO_SCRIPT=<file.applescript>`, `GLIR_DEMO_SETTINGS_LIBRARY=1` with `GLIR_DEMO_SNAPSHOT=<png>` (Settings ▸ Library with a made-up path). `scripts/make-screenshots.sh` regenerates `docs/images/` from demo data. To test a throwaway copy without touching `build/Glir.app`: `GLIR_APP_OUT=/tmp/x/Glir.app GLIR_BUNDLE_ID=local.alex.glir.test scripts/build-app.sh release`.
+`GLIR_LIBRARY_ROOT=/tmp/x` runs against a throwaway library. In that mode real devices are ignored, except one named with `GLIR_DEMO_DEVICE`. Other hooks: `GLIR_IMPORT`, `GLIR_PLAY`, `GLIR_SNAPSHOT` (window-only PNG), `GLIR_DEMO_DIR`, `GLIR_DEMO_CD` (with `scripts/make-fake-cd.sh`), `GLIR_DEMO_LOOKUP`, `GLIR_DEMO_BOOKLOOKUP` (with `GLIR_LOOKUP_STUB`), `GLIR_DEMO_INFO`, `GLIR_DEMO_ALBUMS` (with `scripts/make-demo-audiobooks.sh`), `GLIR_DEMO_PODCASTS`, `GLIR_DEMO_M9` (Genius tour), `GLIR_DEMO_AB`, `GLIR_DEMO_MINI`, `GLIR_DEMO_SCRIPT=<file.applescript>`, `GLIR_DEMO_SETTINGS_LIBRARY=1` with `GLIR_DEMO_SNAPSHOT=<png>` (Settings ▸ Library with a made-up path). `scripts/make-screenshots.sh` regenerates `docs/images/` from demo data. To test a throwaway copy without touching `build/Glir.app`: `GLIR_APP_OUT=/tmp/x/Glir.app GLIR_BUNDLE_ID=local.user.glir.test scripts/build-app.sh release`.
 
 ## AppleScript
 Glir ships a scripting dictionary (`Resources/Glir.sdef`):

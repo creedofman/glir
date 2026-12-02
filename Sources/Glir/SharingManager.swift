@@ -11,8 +11,8 @@ extension Notification.Name {
 enum SharePrefs {
     private static let defaults: UserDefaults = {
         if LibraryPaths.isTestMode {
-            let d = UserDefaults(suiteName: "local.alex.glir.test-sharing")!
-            d.removePersistentDomain(forName: "local.alex.glir.test-sharing")
+            let d = UserDefaults(suiteName: "local.user.glir.test-sharing")!
+            d.removePersistentDomain(forName: "local.user.glir.test-sharing")
             return d
         }
         return .standard

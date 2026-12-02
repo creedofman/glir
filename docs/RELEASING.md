@@ -13,7 +13,7 @@ Names only; never paste values into chat, issues or commits.
 | secret | `NOTARY_KEY_P8_BASE64` | App Store Connect API key (.p8), base64 |
 | variable | `NOTARY_KEY_ID` | the API key ID |
 | variable | `NOTARY_ISSUER_ID` | the issuer UUID |
-| variable | `BUNDLE_ID` | bundle identifier for releases (default `local.alex.glir`) |
+| variable | `BUNDLE_ID` | bundle identifier for releases (default `local.user.glir`) |
 
 The workflow generates the temporary keychain password itself on every run.
 
