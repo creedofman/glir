@@ -710,9 +710,9 @@ final class PlayerController: NSObject {
                 return .success
             }
         }
-        on(c.togglePlayPauseCommand) { $0.togglePlayPause() }
-        on(c.playCommand) { if !$0.isPlaying { $0.togglePlayPause() } }
-        on(c.pauseCommand) { if $0.isPlaying { $0.togglePlayPause() } }
+on(c.togglePlayPauseCommand) { _ in RadioPlayer.shared.transportToggle() }
+        on(c.playCommand) { _ in if !RadioPlayer.shared.transportIsPlaying { RadioPlayer.shared.transportToggle() } }
+        on(c.pauseCommand) { _ in if RadioPlayer.shared.transportIsPlaying { RadioPlayer.shared.transportToggle() } }
         on(c.nextTrackCommand) { $0.next() }
         on(c.previousTrackCommand) { $0.previous() }
         c.changePlaybackPositionCommand.isEnabled = true

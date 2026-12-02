@@ -97,6 +97,10 @@ final class RadioPlayer: NSObject {
         changed()
     }
 
+    /// Transport helpers: while a station is active the transport controls (mini player, Dock, menu bar, media keys) drive it.
+    func transportToggle() { if isActive { toggle() } else { player?.togglePlayPause() } }
+    var transportIsPlaying: Bool { isActive ? isPlaying : (player?.isPlaying ?? false) }
+
     func applyVolume() { av?.volume = player?.volume ?? 0.8 }
 
     private func teardown() {

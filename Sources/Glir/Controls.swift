@@ -9,6 +9,8 @@ final class AquaButton: NSView {
     var shape: Shape
     var isOn = false { didSet { needsDisplay = true } }
     var action: (() -> Void)?
+    /// A disabled button is dimmed and ignores clicks.
+    var isEnabled = true { didSet { alphaValue = isEnabled ? 1 : 0.4 } }
     var toolTipText: String? { didSet { toolTip = toolTipText } }
     private var pressed = false { didSet { needsDisplay = true } }
 
@@ -84,6 +86,7 @@ final class AquaButton: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
+        guard isEnabled else { return }
         pressed = true
         var inside = true
         while let e = window?.nextEvent(matching: [.leftMouseUp, .leftMouseDragged]) {

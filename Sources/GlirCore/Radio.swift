@@ -246,3 +246,15 @@ public enum Icy {
         }
     }
 }
+
+
+// MARK: - Radio LCD text
+
+/// What the now-playing LCD shows while an internet radio station is active (shared by the main window and the MiniPlayer).
+public enum RadioLCD {
+    public static func lines(station: String, nowPlaying: String, status: String) -> (line1: String, line2: String) {
+        let np = nowPlaying.isEmpty ? nil : Icy.split(nowPlaying)
+        guard let np else { return (station, status.isEmpty ? "Internet Radio" : status) }
+        return (np.title, (np.artist.isEmpty ? "" : np.artist + " — ") + station)
+    }
+}

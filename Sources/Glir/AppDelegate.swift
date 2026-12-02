@@ -142,12 +142,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             let i = NSMenuItem(title: t, action: a, keyEquivalent: ""); i.target = self; menu.addItem(i); return i
         }
         guard store != nil, player != nil else { return m }
-        let t = player.currentTrack
-        let head = NSMenuItem(title: t.map { $0.artist.isEmpty ? $0.title : "\($0.title) — \($0.artist)" } ?? "Not Playing", action: nil, keyEquivalent: "")
+        let radio = RadioPlayer.shared
+        let t = radio.isActive ? nil : player.currentTrack
+        let head = NSMenuItem(title: radio.station.map { r in radio.nowPlaying.isEmpty ? r.name : "\(radio.nowPlaying) — \(r.name)" } ?? t.map { $0.artist.isEmpty ? $0.title : "\($0.title) — \($0.artist)" } ?? "Not Playing", action: nil, keyEquivalent: "")
         head.isEnabled = false
         m.addItem(head)
         m.addItem(.separator())
-        _ = add(player.isPlaying ? "Pause" : "Play", #selector(dockPlayPause))
+        _ = add(radio.transportIsPlaying ? "Pause" : "Play", #selector(dockPlayPause))
         _ = add("Next", #selector(dockNext))
         _ = add("Previous", #selector(dockPrevious))
         if let t {
@@ -167,7 +168,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         _ = add("Show Up Next", #selector(dockShowUpNext))
         return m
     }
-    @objc private func dockPlayPause() { player.togglePlayPause() }
+    @objc private func dockPlayPause() { RadioPlayer.shared.transportToggle() }
     @objc private func dockNext() { player.next() }
     @objc private func dockPrevious() { player.previous() }
     @objc private func dockShowUpNext() { NSApp.activate(ignoringOtherApps: true); mainWindow.showUpNext(nil) }
@@ -227,6 +228,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         if env("GLIR_DEMO_BOOKLOOKUP") != nil { bookLookupTour(base); return }
         if env("GLIR_DEMO_CD") != nil { cdTour(base); return }
         if env("GLIR_DEMO_ALBUMS") != nil { albumsTour(base); return }
+        if env("GLIR_DEMO_MINI_RADIO") != nil { miniRadioTour(base); return }
         if env("GLIR_DEMO_MINI") != nil { miniTour(base); return }
         if env("GLIR_DEMO_M8") != nil { m8Tour(base); return }
         if env("GLIR_DEMO_AB") != nil { audiobookTour(base); return }

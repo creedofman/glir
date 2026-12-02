@@ -113,4 +113,14 @@ final class RadioTests: XCTestCase {
         b.toggle(s)
         XCTAssertEqual(RadioFavorites(file: f).stations.map(\.id), ["2"])
     }
+
+    func testRadioLCDLines() {
+        XCTAssertEqual(RadioLCD.lines(station: "KEXP", nowPlaying: "", status: "Connecting…").line1, "KEXP")
+        XCTAssertEqual(RadioLCD.lines(station: "KEXP", nowPlaying: "", status: "Connecting…").line2, "Connecting…")
+        XCTAssertEqual(RadioLCD.lines(station: "KEXP", nowPlaying: "", status: "").line2, "Internet Radio")
+        let t = RadioLCD.lines(station: "KEXP", nowPlaying: "Artist - Song", status: "Playing")
+        XCTAssertEqual(t.line1, "Song"); XCTAssertEqual(t.line2, "Artist — KEXP")
+        let u = RadioLCD.lines(station: "KEXP", nowPlaying: "Just A Title", status: "Playing")
+        XCTAssertEqual(u.line1, "Just A Title"); XCTAssertEqual(u.line2, "KEXP")
+    }
 }

@@ -84,6 +84,8 @@ final class MiniPlayerController: NSWindowController, NSWindowDelegate, NSSearch
     private let lcd = LCDView()
     private let cover = NSImageView()
     private let playButton = AquaButton(glyph: .play, size: NSSize(width: 34, height: 34))
+    private let prevButton = AquaButton(glyph: .previous, size: NSSize(width: 26, height: 26))
+    private let nextButton = AquaButton(glyph: .next, size: NSSize(width: 26, height: 26))
     private let volume = NSSlider(value: 0.8, minValue: 0, maxValue: 1, target: nil, action: nil)
     private let search = NSSearchField()
     private let artButton = AquaButton(glyph: .symbol("photo"), shape: .roundedRect, size: NSSize(width: 28, height: 22))
@@ -123,6 +125,8 @@ final class MiniPlayerController: NSWindowController, NSWindowDelegate, NSSearch
         let nc = NotificationCenter.default
         nc.addObserver(self, selector: #selector(refresh), name: .playerStateChanged, object: nil)
         nc.addObserver(self, selector: #selector(refresh), name: .playerTick, object: nil)
+        nc.addObserver(self, selector: #selector(refresh), name: .radioChanged, object: nil)
+        nc.addObserver(self, selector: #selector(externalVolume), name: .volumeChangedExternally, object: nil)
         nc.addObserver(self, selector: #selector(upNextChanged), name: .upNextChanged, object: nil)
         refresh()
     }
@@ -133,11 +137,10 @@ final class MiniPlayerController: NSWindowController, NSWindowDelegate, NSSearch
     private func build() {
         let root = MetalBackgroundView()
         window!.contentView = root
-        let prev = AquaButton(glyph: .previous, size: NSSize(width: 26, height: 26))
-        let next = AquaButton(glyph: .next, size: NSSize(width: 26, height: 26))
+        let prev = prevButton, next = nextButton
         prev.action = { [weak self] in self?.player.previous() }
         next.action = { [weak self] in self?.player.next() }
-        playButton.action = { [weak self] in self?.player.togglePlayPause() }
+        playButton.action = { RadioPlayer.shared.transportToggle() }
         prev.toolTipText = "Previous"; next.toolTipText = "Next"
 
         volume.controlSize = .small
@@ -284,11 +287,21 @@ final class MiniPlayerController: NSWindowController, NSWindowDelegate, NSSearch
 
     // MARK: State
 
-    @objc private func volumeChanged() { player.volume = volume.floatValue }
+    @objc private func volumeChanged() { player.volume = volume.floatValue; RadioPlayer.shared.applyVolume() }
+    @objc private func externalVolume() { volume.floatValue = player.volume; RadioPlayer.shared.applyVolume() }
 
     @objc func refresh() {
-        playButton.glyph = player.isPlaying ? .pause : .play
-        if let t = player.currentTrack {
+        let radio = RadioPlayer.shared
+        playButton.glyph = radio.transportIsPlaying ? .pause : .play
+        prevButton.isEnabled = !radio.isActive
+        nextButton.isEnabled = !radio.isActive
+        if radio.isActive, let st = radio.station {
+            let l = RadioLCD.lines(station: st.name, nowPlaying: radio.nowPlaying, status: radio.status)
+            lcd.line1 = l.line1; lcd.line2 = l.line2
+            lcd.duration = 0; lcd.elapsed = 0
+            lcd.showsProgress = false
+            if Prefs.miniShowsArtwork, shownCoverId != Int64.min { shownCoverId = Int64.min; cover.image = ArtworkCache.placeholder }
+        } else if let t = player.currentTrack {
             lcd.line1 = t.title
             lcd.line2 = ([t.artist, t.album].filter { !$0.isEmpty } + (player.currentChapter.map { c in [ChapterLabel.text(c, player.currentChapterIndex, player.chapters.count)] } ?? [])).joined(separator: " — ")
             lcd.duration = player.duration
@@ -361,5 +374,7 @@ final class MiniPlayerController: NSWindowController, NSWindowDelegate, NSSearch
     var popoverWindow: NSWindow? { popover.contentViewController?.view.window }
     func demoSearch(_ text: String) { search.stringValue = text; controlTextDidChange(Notification(name: .init("x"))) }
     func demoUpNext() { toggleUpNext() }
+    func demoPressPlay() { playButton.action?() }
+    var demoState: String { "lcd=\(lcd.line1) | \(lcd.line2) play=\(playButton.glyph) prevEnabled=\(prevButton.isEnabled)" }
     func closePopover() { popover.close() }
 }

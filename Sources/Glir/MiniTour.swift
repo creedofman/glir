@@ -70,8 +70,6 @@ extension AppDelegate {
                     NotificationCenter.default.post(name: .extrasSettingsChanged, object: nil)
                     log("STATUS after off visible=\(self.statusItem.isVisible)")
                 }
-                step(0.3) { Prefs.eqGains = Equalizer.preset(named: "Rock")?.gains ?? Prefs.eqGains; Prefs.eqEnabled = true; NotificationCenter.default.post(name: .soundSettingsChanged, object: nil); w.showEqualizer(nil) }
-                step(0.8) { shot(NSApp.windows.first { $0.title == "Equalizer" }, "equalizer.png"); w.showEqualizer(nil) }
                 step(0.3) { self.mainWindow.showSettings(nil); }
                 step(0.6) { shot(NSApp.windows.first { $0.title == "Glir Settings" }, "settings.png") }
                 step(0.2) { log("demo done (app left running for scripting checks)") }
@@ -102,5 +100,30 @@ extension AppDelegate {
                 } }
             }
         }
+    }
+
+    /// Mini player with radio: GLIR_DEMO_MINI_RADIO=<stream url> GLIR_DEMO_DIR=<out> GLIR_LIBRARY_ROOT=/tmp/x
+    func miniRadioTour(_ base: URL) {
+        var clock = 0.0
+        func step(_ dt: Double, _ f: @escaping @MainActor () -> Void) {
+            clock += dt
+            DispatchQueue.main.asyncAfter(deadline: .now() + clock) { MainActor.assumeIsolated { f() } }
+        }
+        let r = RadioPlayer.shared
+        func shot(_ n: String) {
+            log("MINI RADIO \(n): active=\(r.isActive) playing=\(r.isPlaying) \(self.mini.demoState)")
+            if let w = self.mini.window { snapshot(w, to: base.appendingPathComponent(n)) }
+        }
+        let url = ProcessInfo.processInfo.environment["GLIR_DEMO_MINI_RADIO"]!
+        step(1.5) { Prefs.miniShowsArtwork = true; Prefs.miniOnTop = false; self.mini.show() }
+        step(0.5) { r.play(RadioStation(name: "Glir Test Radio", url: url, isCustom: true)) }
+        step(0.2) { shot("mr0-connecting.png") }
+        step(5) { shot("mr1-playing.png") }
+        step(0.2) { self.mini.demoPressPlay() }
+        step(1) { shot("mr2-paused.png") }
+        step(0.2) { self.mini.demoPressPlay() }
+        step(1.5) { shot("mr3-resumed.png") }
+        step(0.2) { r.stop() }
+        step(0.8) { shot("mr4-stopped.png"); log("MINI RADIO done") }
     }
 }

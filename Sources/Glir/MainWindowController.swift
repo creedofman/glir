@@ -426,9 +426,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSSplitV
         let radio = RadioPlayer.shared
         if radio.isActive, let st = radio.station {
             playButton.glyph = radio.isPlaying ? .pause : .play
-            let np = radio.nowPlaying.isEmpty ? nil : Icy.split(radio.nowPlaying)
-            lcd.line1 = np.map { $0.title } ?? st.name
-            lcd.line2 = np.map { ($0.artist.isEmpty ? "" : $0.artist + " — ") + st.name } ?? (radio.status.isEmpty ? "Internet Radio" : radio.status)
+            let l = RadioLCD.lines(station: st.name, nowPlaying: radio.nowPlaying, status: radio.status)
+            lcd.line1 = l.line1; lcd.line2 = l.line2
             lcd.duration = 0; lcd.elapsed = 0
             lcd.showsProgress = false
             return
