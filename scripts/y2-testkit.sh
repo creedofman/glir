@@ -96,4 +96,4 @@ rm -rf "$TMP"
 command -v dot_clean >/dev/null && dot_clean -m "$ROOT" 2>/dev/null || true
 sync
 echo "Test kit written:"; find "$ROOT" "$CARD"/GlirTest-PL* "$CARD/Playlists/GlirTest-PL4-dotdot.m3u" -type f | sed "s|^$CARD|  |" | sort
-echo; echo "Now eject the card safely, put it in the Y2, let it rescan, then run through CHECKLIST.md."
+echo; echo "Now eject the card safely, put it in the Y2, let it rescan, then check that the tracks and audiobooks show up."
