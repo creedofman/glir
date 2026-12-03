@@ -120,7 +120,7 @@ jobs:
             echo "::warning::Signing/notarization secrets are missing; built an UNSIGNED DMG."
           fi
       - name: Upload workflow artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: Glir-${{ steps.ver.outputs.version }}-${{ steps.label.outputs.prerelease == 'true' && 'UNSIGNED' || 'notarized' }}
           path: |
