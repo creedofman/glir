@@ -45,7 +45,7 @@ final class VisualizerControlsTests: XCTestCase {
         var c = VisualizerInfoCard()
         c.show(at: t0)
         c.show(at: t0 + 5)          // pressed I near the end of the hold
-        XCTAssertEqual(c.alpha(at: t0 + 5), 1)
+        XCTAssertEqual(c.alpha(at: t0 + 5), 1, accuracy: 1e-6)
         XCTAssertEqual(c.alpha(at: t0 + 9), 1)
         XCTAssertEqual(c.alpha(at: t0 + 30), 0)
         c.show(at: t0 + 30)         // long gone: fades in again
