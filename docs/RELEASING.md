@@ -55,6 +55,8 @@ spctl -a -vv -t install dist/Glir-0.1.0.dmg      # should say: accepted, source=
 Ad-hoc builds (no identity) correctly fail `spctl`.
 
 ## Updating bundled ffmpeg
+If an upstream ffmpeg site is down, `scripts/fetch-ffmpeg.sh` falls back to the identical universal binaries inside the release DMG named by `FALLBACK_DMG_URL` (pinned in `vendor/ffmpeg.sha256`). A checksum mismatch never falls back. When you bump ffmpeg, point the fallback at the first release that ships the new build, or remove it until there is one.
+
 Edit the URLs in `scripts/fetch-ffmpeg.sh`, run `GLIR_FFMPEG_PRINT_HASHES=1 scripts/fetch-ffmpeg.sh`, review, update `vendor/ffmpeg.sha256`, and update the version in `THIRD_PARTY_NOTICES.md`. Also update the FFmpeg tarball name and checksum in `scripts/fetch-third-party-sources.sh` and `vendor/sources.sha256` (and the same for LAME/Chromaprint if you bump them), check the new builds' `ffmpeg -version` configuration is still GPL v3 without `--enable-nonfree`, and re-read the written offer in `THIRD_PARTY_NOTICES.md`.
 
 ## For testers

@@ -4,3 +4,5 @@
 fe81b028c213d6387a5c6b315692b3ceddcd31eb6dae55bbcae257a862573918  ffprobe-x86_64.zip
 2d645bb619ba294ae7a4f7a01aa251d549610bfdcd82c7ec03fc963afcb59d5a  ffmpeg-arm64.zip
 32e8c86f5373dacdfddb30724342b11ef07dfdbfaa2f8062912e8d719f979c7e  ffprobe-arm64.zip
+# Fallback for the arm64/x86_64 binaries when an upstream site is down: the release DMG that shipped these exact builds.
+e8fbe436c8e143d46aebe4f3f7703b0b8319cb21ac4a245f5bace866dbdc9a89  Glir-0.1.5.dmg
