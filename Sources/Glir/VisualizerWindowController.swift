@@ -258,6 +258,7 @@ final class VisualizerWindowController: NSWindowController, NSWindowDelegate {
 
     private static func makeRenderer(_ kind: VisualizerKind) -> VisualizerRenderer {
         switch kind {
+        case .particles: return ParticleRenderer() ?? ClassicRenderer()   // no Metal: fall back
         case .classic: return ClassicRenderer()
         case .spectrum: return SpectrumRenderer()
         }

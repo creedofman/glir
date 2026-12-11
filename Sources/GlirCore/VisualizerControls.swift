@@ -2,18 +2,20 @@ import Foundation
 
 /// The visualizers you can pick in View ▸ Visualizer.
 public enum VisualizerKind: String, CaseIterable, Sendable {
+    case particles
     case classic
     case spectrum
 
     public var title: String {
         switch self {
+        case .particles: return "Glir Visualizer"
         case .classic: return "Glir Classic Visualizer"
         case .spectrum: return "Spectrum Analyzer"
         }
     }
 
     /// The saved choice, falling back to the default for unknown or missing values.
-    public static func from(_ raw: String?) -> VisualizerKind { raw.flatMap(VisualizerKind.init(rawValue:)) ?? .classic }
+    public static func from(_ raw: String?) -> VisualizerKind { raw.flatMap(VisualizerKind.init(rawValue:)) ?? .particles }
 }
 
 /// One line of the "?" help overlay.
@@ -41,6 +43,15 @@ public enum VisualizerKeys {
 
     public static func own(_ kind: VisualizerKind) -> [VisualizerKeyHelp] {
         switch kind {
+        case .particles:
+            return [VisualizerKeyHelp("M", "Next mode", chars: ["m"]),
+                    VisualizerKeyHelp("P", "Next palette", chars: ["p"]),
+                    VisualizerKeyHelp("C", "Auto-cycle: a new mode for each song", chars: ["c"]),
+                    VisualizerKeyHelp("F", "Freeze: stop the particles while the camera moves round them", chars: ["f"]),
+                    VisualizerKeyHelp("L", "Lock or unlock the camera", chars: ["l"]),
+                    VisualizerKeyHelp("N", "Nebula on or off", chars: ["n"]),
+                    VisualizerKeyHelp("A S", "More or fewer particles", chars: ["a", "s"]),
+                    VisualizerKeyHelp("+ −", "Brighter or dimmer", chars: ["+", "=", "-"])]
         case .classic:
             return [VisualizerKeyHelp("Q W", "Previous or next form", chars: ["q", "w"]),
                     VisualizerKeyHelp("A S", "Previous or next effect", chars: ["a", "s"]),
