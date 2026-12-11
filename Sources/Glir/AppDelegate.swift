@@ -66,7 +66,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         mini.mainWindow = mainWindow
         mainWindow.onMiniPlayer = { [weak self] in self?.mini.show() }
         nowPlaying = NowPlayingController(store: store, player: player)
-        visualizer = VisualizerWindowController(player: player)
+        visualizer = VisualizerWindowController(player: player, store: store)
         notifier = SongNotifier(store: store, player: player)
         statusItem = StatusItemController(player: player)
         statusItem.onShowMain = { [weak self] in self?.showMainWindow(nil) }
@@ -133,6 +133,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     @objc func toggleMiniOnTop(_ sender: Any?) { mini.toggleOnTop() }
     @objc func showNowPlaying(_ sender: Any?) { nowPlaying.toggle() }
     @objc func showVisualizer(_ sender: Any?) { visualizer.toggle() }
+    /// View ▸ Visualizer ▸ (a visualizer): picks it and shows the window, like iTunes.
+    @objc func selectVisualizer(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String, let k = VisualizerKind(rawValue: raw) else { return }
+        visualizer.setKind(k)
+        if !visualizer.isShown { visualizer.show() }
+    }
 
     // MARK: Dock menu
 
@@ -1013,6 +1019,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         case #selector(showVisualizer(_:)):
             item.title = visualizer.isShown ? "Hide Visualizer" : "Show Visualizer"
             return true
+        case #selector(selectVisualizer(_:)):
+            item.state = (item.representedObject as? String) == visualizer.kind.rawValue ? .on : .off
+            return true
         default: return true
         }
     }
@@ -1141,6 +1150,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             .separator(),
             item("Show Now Playing", #selector(showNowPlaying(_:)), "f", [.command, .option], target: self),
             item("Show Visualizer", #selector(showVisualizer(_:)), "t", target: self),
+            {
+                let top = NSMenuItem(title: "Visualizer", action: nil, keyEquivalent: "")
+                top.submenu = NSMenu(title: "Visualizer")
+                for k in VisualizerKind.allCases {
+                    let i = item(k.title, #selector(selectVisualizer(_:)), target: self)
+                    i.representedObject = k.rawValue
+                    top.submenu!.addItem(i)
+                }
+                return top
+            }(),
             .separator(),
             item("Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control]),
         ])

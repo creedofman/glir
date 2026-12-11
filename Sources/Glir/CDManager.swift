@@ -76,6 +76,11 @@ enum Prefs {
         get { min(2, max(0, UserDefaults.standard.integer(forKey: "visualizerStyle"))) }
         set { UserDefaults.standard.set(newValue, forKey: "visualizerStyle") }
     }
+    /// View ▸ Visualizer choice.
+    static var visualizerKind: VisualizerKind {
+        get { VisualizerKind.from(UserDefaults.standard.string(forKey: "visualizerKind")) }
+        set { UserDefaults.standard.set(newValue.rawValue, forKey: "visualizerKind") }
+    }
     static var acoustIDKey: String {
         get { Secrets.store.get(SecretKeys.acoustID) ?? "" }
         set { Secrets.store.set(newValue.trimmingCharacters(in: .whitespaces), for: SecretKeys.acoustID) }
