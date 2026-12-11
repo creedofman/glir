@@ -16,7 +16,7 @@ This file describes how each component is used. It is a good-faith summary, not 
 
 ## 2. Programs bundled in the app (separate executables, not linked)
 
-Release builds contain `ffmpeg`, `ffprobe` and `fpcalc` in `Glir.app/Contents/Resources`. Glir starts them as **separate processes** (command line, standard streams and files) and does not link against them, so Glir's own code stays MIT. They are shipped **unmodified** exactly as downloaded; `scripts/fetch-ffmpeg.sh` and `scripts/fetch-fpcalc.sh` verify SHA-256 checksums (`vendor/ffmpeg.sha256`, and in the script) and the binaries are git-ignored. The only change Glir makes is to re-sign them (ad-hoc or Developer ID) and merge the two architectures with `lipo`.
+Release builds contain `ffmpeg`, `ffprobe` and `fpcalc` in `Glir.app/Contents/Resources`. Glir starts them as **separate processes** (command line, standard streams and files) and does not link against them, so Glir's own code stays MIT. They are shipped **unmodified** exactly as downloaded; `scripts/fetch-ffmpeg.sh` and `scripts/fetch-fpcalc.sh` verify SHA-256 checksums (`vendor/ffmpeg.sha256`, and in the script) and the binaries are git-ignored. The only change Glir makes is to re-sign them (ad-hoc or Developer ID) and merge the two architectures with `lipo`. If an upstream download site is unavailable, the build takes the same universal binaries from an earlier Glir release DMG (pinned by SHA-256), so what ships is identical.
 
 ### FFmpeg 9.1 (`ffmpeg`, `ffprobe`)
 | | |

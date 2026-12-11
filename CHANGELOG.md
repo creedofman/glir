@@ -21,6 +21,7 @@ release, put them under `## [Unreleased]` and rename the heading when you tag.
 
 ### 🔧 Changed
 - In the visualizer, F no longer toggles full screen (use ⌃⌘F or double-click), and M cycles the spectrum styles.
+- Release builds fall back to the ffmpeg shipped in 0.1.5 (verified by checksum) when the upstream download site is unavailable.
 
 ## [0.1.5] - 2026-12-02
 
