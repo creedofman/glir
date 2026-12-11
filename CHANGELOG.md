@@ -9,6 +9,8 @@ release, put them under `## [Unreleased]` and rename the heading when you tag.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-11
+
 ### ✨ Added
 - **View ▸ Visualizer** submenu for choosing a visualizer (the first step towards the two visualizers of iTunes 12.1).
 - Visualizer keys as in iTunes: ? or H for help, I for song info, ←/→ for previous/next song, ↑/↓ for volume, Esc to close.
@@ -80,6 +82,7 @@ with first-class support for the Innioasis Y2 player.
 - Move Library copies the library while Glir is open: stop playback and avoid edits while it runs.
 - Not included: iTunes Store, Apple Music, DAAP sharing and App Intents.
 
-[Unreleased]: https://github.com/creedofman/glir/compare/v0.1.5...HEAD
+[Unreleased]: https://github.com/creedofman/glir/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/creedofman/glir/compare/v0.1.5...v0.2.0
 [0.1.5]: https://github.com/creedofman/glir/compare/v0.1.4...v0.1.5
 [0.1.4]: https://github.com/creedofman/glir/releases/tag/v0.1.4
