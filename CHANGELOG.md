@@ -9,14 +9,14 @@ release, put them under `## [Unreleased]` and rename the heading when you tag.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-11
+
+Visualizers with the controls of iTunes 12.1.2.
+
 ### ✨ Added
 - **Glir Visualizer**, a Metal particle visualizer modelled on the controls of iTunes 12.1's main visualizer: glowing cores and rays of light that follow the music, 20 modes (M), 8 palettes (P), auto-cycle per song (C), freeze with a slowly circling camera (F), camera lock (L), nebula (N), particle count (A/S) and brightness (+/−). It is now the default visualizer; Macs without Metal get the classic one.
 - **Glir Classic Visualizer**, modelled on the controls of iTunes 12.1's classic visualizer: 12 forms, 12 effects and 12 color schemes (Q/W, A/S, Z/X), random configurations (R), random, saved-slideshow and freeze modes (M), ten saved configurations (Shift-0 to Shift-9 to save, 0 to 9 to show, D to reset), high-contrast colors (N), configuration info (C), and a frame-rate display (F) and 30 fps cap (T).
-
-## [0.2.0] - 2026-12-11
-
-### ✨ Added
-- **View ▸ Visualizer** submenu for choosing a visualizer (the first step towards the two visualizers of iTunes 12.1).
+- **View ▸ Visualizer** submenu for choosing between the Glir Visualizer, the Glir Classic Visualizer and the Spectrum Analyzer.
 - Visualizer keys as in iTunes: ? or H for help, I for song info, ←/→ for previous/next song, ↑/↓ for volume, Esc to close.
 - The song title, artist, album and cover appear in the visualizer for a few seconds when the song changes.
 

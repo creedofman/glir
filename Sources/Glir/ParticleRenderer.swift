@@ -100,15 +100,8 @@ final class ParticleRenderer: NSObject, VisualizerRenderer, MTKViewDelegate {
     private var lastFrame: Date?
 
     /// Nil when Metal isn't available (the window then falls back to the classic visualizer).
-    init?() {
+    static func make() -> ParticleRenderer? {
         guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue() else { return nil }
-        self.device = device
-        self.queue = queue
-        mtkView = MTKView(frame: .zero, device: device)
-        mtkView.colorPixelFormat = .bgra8Unorm
-        mtkView.clearColor = MTLClearColor(red: 0.005, green: 0.005, blue: 0.015, alpha: 1)
-        mtkView.isPaused = true
-        mtkView.enableSetNeedsDisplay = false
         do {
             let lib = try device.makeLibrary(source: particleShaderSource, options: nil)
             func pipeline(_ v: String, _ f: String) throws -> MTLRenderPipelineState {
@@ -126,12 +119,26 @@ final class ParticleRenderer: NSObject, VisualizerRenderer, MTKViewDelegate {
                 a.destinationAlphaBlendFactor = .one
                 return try device.makeRenderPipelineState(descriptor: d)
             }
-            particlePipeline = try pipeline("particleVertex", "particleFragment")
-            nebulaPipeline = try pipeline("nebulaVertex", "nebulaFragment")
+            return ParticleRenderer(device: device, queue: queue,
+                                    particlePipeline: try pipeline("particleVertex", "particleFragment"),
+                                    nebulaPipeline: try pipeline("nebulaVertex", "nebulaFragment"))
         } catch {
             NSLog("Glir visualizer: Metal setup failed: \(error)")
             return nil
         }
+    }
+
+    private init(device: MTLDevice, queue: MTLCommandQueue, particlePipeline: MTLRenderPipelineState, nebulaPipeline: MTLRenderPipelineState) {
+        self.device = device
+        self.queue = queue
+        self.particlePipeline = particlePipeline
+        self.nebulaPipeline = nebulaPipeline
+        let v = MTKView(frame: .zero, device: device)
+        v.colorPixelFormat = .bgra8Unorm
+        v.clearColor = MTLClearColor(red: 0.005, green: 0.005, blue: 0.015, alpha: 1)
+        v.isPaused = true
+        v.enableSetNeedsDisplay = false
+        mtkView = v
         field = ParticleField(settings: Prefs.particleSettings)
         super.init()
         mtkView.delegate = self
