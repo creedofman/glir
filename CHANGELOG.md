@@ -9,6 +9,14 @@ release, put them under `## [Unreleased]` and rename the heading when you tag.
 
 ## [Unreleased]
 
+### ✨ Added
+- **View ▸ Visualizer** submenu for choosing a visualizer (the first step towards the two visualizers of iTunes 12.1).
+- Visualizer keys as in iTunes: ? or H for help, I for song info, ←/→ for previous/next song, ↑/↓ for volume, Esc to close.
+- The song title, artist, album and cover appear in the visualizer for a few seconds when the song changes.
+
+### 🔧 Changed
+- In the visualizer, F no longer toggles full screen (use ⌃⌘F or double-click), and M cycles the spectrum styles.
+
 ## [0.1.5] - 2026-12-02
 
 Maintenance release. There are no changes to the app itself.
