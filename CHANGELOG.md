@@ -9,6 +9,9 @@ release, put them under `## [Unreleased]` and rename the heading when you tag.
 
 ## [Unreleased]
 
+### ✨ Added
+- **Glir Classic Visualizer**, modelled on the controls of iTunes 12.1's classic visualizer: 12 forms, 12 effects and 12 color schemes (Q/W, A/S, Z/X), random configurations (R), random, saved-slideshow and freeze modes (M), ten saved configurations (Shift-0 to Shift-9 to save, 0 to 9 to show, D to reset), high-contrast colors (N), configuration info (C), and a frame-rate display (F) and 30 fps cap (T). It is now the default visualizer.
+
 ## [0.2.0] - 2026-12-11
 
 ### ✨ Added

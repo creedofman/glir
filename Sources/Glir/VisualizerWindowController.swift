@@ -14,10 +14,13 @@ protocol VisualizerRenderer: AnyObject {
     func trackChanged(_ track: Track?)
     /// Lets the renderer flash a short message ("Style: Waveform").
     var showMessage: ((String) -> Void)? { get set }
+    /// How often `frame` should be called.
+    var framesPerSecond: Double { get }
 }
 
 extension VisualizerRenderer {
     func trackChanged(_ track: Track?) {}
+    var framesPerSecond: Double { 30 }
 }
 
 /// Draws the spectrum and/or waveform of what is being played (Core Graphics).
@@ -222,6 +225,7 @@ final class VisualizerWindowController: NSWindowController, NSWindowDelegate {
     private let styleControl = NSSegmentedControl(labels: SpectrumRenderer.styleNames, trackingMode: .selectOne, target: nil, action: nil)
     private(set) var renderer: VisualizerRenderer
     private var timer: Timer?
+    private var timerFPS: Double = 0
     private var tapping = false
     private var lastTrackId: Int64?? = .none
     private var closeAfterFullScreen = false
@@ -254,6 +258,7 @@ final class VisualizerWindowController: NSWindowController, NSWindowDelegate {
 
     private static func makeRenderer(_ kind: VisualizerKind) -> VisualizerRenderer {
         switch kind {
+        case .classic: return ClassicRenderer()
         case .spectrum: return SpectrumRenderer()
         }
     }
@@ -277,7 +282,6 @@ final class VisualizerWindowController: NSWindowController, NSWindowDelegate {
             ])
             styleControl.isHidden = window?.styleMask.contains(.fullScreen) == true
         }
-        r.trackChanged(player.currentTrack)
     }
 
     var kind: VisualizerKind { renderer.kind }
@@ -334,10 +338,12 @@ final class VisualizerWindowController: NSWindowController, NSWindowDelegate {
     }
 
     private func key(_ e: NSEvent) -> Bool {
-        let chars = (e.charactersIgnoringModifiers ?? "").lowercased()
+        let shift = e.modifierFlags.contains(.shift)
+        // Shift-digit arrives as "!", "@", ...; the classic visualizer saves configurations with it.
+        let chars = (shift ? VisualizerKeys.digit(keyCode: e.keyCode) : nil) ?? (e.charactersIgnoringModifiers ?? "").lowercased()
         let mods = e.modifierFlags.intersection([.command, .control, .option])
         guard mods.isEmpty else { return false }
-        if renderer.key(chars, shift: e.modifierFlags.contains(.shift)) { return true }
+        if renderer.key(chars, shift: shift) { return true }
         switch chars {
         case "?", "/", "h": overlay.showsHelp.toggle()
         case "i": showInfoCard()
@@ -359,7 +365,13 @@ final class VisualizerWindowController: NSWindowController, NSWindowDelegate {
         tapping = true
         lastTrackId = .none
         player.addTapUser()
-        let t = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.step() } }
+        startTimer()
+    }
+
+    private func startTimer() {
+        timer?.invalidate()
+        timerFPS = renderer.framesPerSecond
+        let t = Timer(timeInterval: 1.0 / timerFPS, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.step() } }
         RunLoop.main.add(t, forMode: .common)
         timer = t
     }
@@ -383,6 +395,7 @@ final class VisualizerWindowController: NSWindowController, NSWindowDelegate {
             if id != nil { showInfoCard() } else if !first { overlay.card.hide() }
         }
         if overlay.isActive(at: Date()) { overlay.needsDisplay = true }
+        if tapping, renderer.framesPerSecond != timerFPS { startTimer() }
     }
 
     func windowWillClose(_ notification: Notification) { stopTapping(); overlay.showsHelp = false }
