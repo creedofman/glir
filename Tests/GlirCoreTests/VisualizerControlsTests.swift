@@ -3,8 +3,8 @@ import XCTest
 
 final class VisualizerControlsTests: XCTestCase {
     func testKindFallsBackToDefault() {
-        XCTAssertEqual(VisualizerKind.from(nil), .classic)
-        XCTAssertEqual(VisualizerKind.from("no-such-visualizer"), .classic)
+        XCTAssertEqual(VisualizerKind.from(nil), .particles)
+        XCTAssertEqual(VisualizerKind.from("no-such-visualizer"), .particles)
         for k in VisualizerKind.allCases { XCTAssertEqual(VisualizerKind.from(k.rawValue), k) }
     }
 
