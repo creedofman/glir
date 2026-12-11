@@ -2,16 +2,18 @@ import Foundation
 
 /// The visualizers you can pick in View ▸ Visualizer.
 public enum VisualizerKind: String, CaseIterable, Sendable {
+    case classic
     case spectrum
 
     public var title: String {
         switch self {
+        case .classic: return "Glir Classic Visualizer"
         case .spectrum: return "Spectrum Analyzer"
         }
     }
 
     /// The saved choice, falling back to the default for unknown or missing values.
-    public static func from(_ raw: String?) -> VisualizerKind { raw.flatMap(VisualizerKind.init(rawValue:)) ?? .spectrum }
+    public static func from(_ raw: String?) -> VisualizerKind { raw.flatMap(VisualizerKind.init(rawValue:)) ?? .classic }
 }
 
 /// One line of the "?" help overlay.
@@ -39,10 +41,30 @@ public enum VisualizerKeys {
 
     public static func own(_ kind: VisualizerKind) -> [VisualizerKeyHelp] {
         switch kind {
+        case .classic:
+            return [VisualizerKeyHelp("Q W", "Previous or next form", chars: ["q", "w"]),
+                    VisualizerKeyHelp("A S", "Previous or next effect", chars: ["a", "s"]),
+                    VisualizerKeyHelp("Z X", "Previous or next color scheme", chars: ["z", "x"]),
+                    VisualizerKeyHelp("R", "Random configuration", chars: ["r"]),
+                    VisualizerKeyHelp("M", "Mode: random, saved configurations or freeze", chars: ["m"]),
+                    VisualizerKeyHelp("0 – 9", "Show a saved configuration", chars: (0...9).map { String($0) }),
+                    VisualizerKeyHelp("⇧0 – ⇧9", "Save the current configuration", chars: []),
+                    VisualizerKeyHelp("D", "Reset to default (clears saved configurations)", chars: ["d"]),
+                    VisualizerKeyHelp("N", "Normal or high-contrast colors", chars: ["n"]),
+                    VisualizerKeyHelp("C", "Show the current configuration", chars: ["c"]),
+                    VisualizerKeyHelp("F", "Show or hide the frame rate", chars: ["f"]),
+                    VisualizerKeyHelp("T", "Cap the frame rate at 30 fps or not", chars: ["t"])]
         case .spectrum:
             return [VisualizerKeyHelp("M", "Next style (spectrum, waveform, both)", chars: ["m"]),
                     VisualizerKeyHelp("1 2 3", "Spectrum, waveform or both", chars: ["1", "2", "3"])]
         }
+    }
+
+    /// The digit for a number-row key code (US and most layouts), so Shift-1 reads as "1" rather than "!".
+    public static func digit(keyCode: UInt16) -> String? {
+        let codes: [UInt16: String] = [29: "0", 18: "1", 19: "2", 20: "3", 21: "4", 23: "5", 22: "6", 26: "7", 28: "8", 25: "9",
+                                       82: "0", 83: "1", 84: "2", 85: "3", 86: "4", 87: "5", 88: "6", 89: "7", 91: "8", 92: "9"]
+        return codes[keyCode]
     }
 
     /// Volume after one press of ↑ or ↓ (steps of 10 %, kept in 0…1).

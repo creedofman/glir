@@ -3,8 +3,8 @@ import XCTest
 
 final class VisualizerControlsTests: XCTestCase {
     func testKindFallsBackToDefault() {
-        XCTAssertEqual(VisualizerKind.from(nil), .spectrum)
-        XCTAssertEqual(VisualizerKind.from("no-such-visualizer"), .spectrum)
+        XCTAssertEqual(VisualizerKind.from(nil), .classic)
+        XCTAssertEqual(VisualizerKind.from("no-such-visualizer"), .classic)
         for k in VisualizerKind.allCases { XCTAssertEqual(VisualizerKind.from(k.rawValue), k) }
     }
 
@@ -50,5 +50,13 @@ final class VisualizerControlsTests: XCTestCase {
         XCTAssertEqual(c.alpha(at: t0 + 30), 0)
         c.show(at: t0 + 30)         // long gone: fades in again
         XCTAssertEqual(c.alpha(at: t0 + 30), 0)
+    }
+}
+
+extension VisualizerControlsTests {
+    func testShiftDigitsReadAsDigits() {
+        XCTAssertEqual(VisualizerKeys.digit(keyCode: 18), "1")
+        XCTAssertEqual(VisualizerKeys.digit(keyCode: 29), "0")
+        XCTAssertNil(VisualizerKeys.digit(keyCode: 0))   // A
     }
 }
