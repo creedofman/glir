@@ -21,7 +21,7 @@ jobs:
       HAVE_SIGNING: ${{ secrets.MACOS_CERT_P12_BASE64 != '' && secrets.MACOS_CERT_PASSWORD != '' && (secrets.SIGN_IDENTITY != '' || vars.SIGN_IDENTITY != '') }}
       HAVE_NOTARY: ${{ secrets.NOTARY_KEY_P8_BASE64 != '' && vars.NOTARY_KEY_ID != '' && vars.NOTARY_ISSUER_ID != '' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - name: Select Xcode
