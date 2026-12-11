@@ -270,67 +270,84 @@ public final class ClassicEngine {
         let aspect = Double(width) / Double(height)
         let bright = 0.75 + 0.25 * Double(min(1, level))
         guard n > 1 else { return }
+        /// Position along a horizontal or vertical scope: -0.9…0.9.
+        func along(_ i: Int) -> Double { Double(i) / Double(n - 1) * 1.8 - 0.9 }
+        func scope(_ height: Double) -> [(Double, Double)] {
+            var pts: [(Double, Double)] = []
+            for i in 0..<n { pts.append((aspect * along(i), w[i] * height)) }
+            return pts
+        }
         switch config.form {
         case 0: // Scope
-            polyline((0..<n).map { (aspect * (Double($0) / Double(n - 1) * 1.8 - 0.9), w[$0] * 0.6) }, bright: bright)
+            polyline(scope(0.6), bright: bright)
         case 1: // Ring
-            polyline((0..<n).map { i in
-                let a = Double(i) / Double(n) * 2 * .pi, r = 0.45 + 0.25 * w[i]
+            polyline((0..<n).map { i -> (Double, Double) in
+                let a: Double = Double(i) / Double(n) * 2 * .pi
+                let r: Double = 0.45 + 0.25 * w[i]
                 return (cos(a) * r, sin(a) * r)
             }, bright: bright, closed: true)
         case 2: // Mirror
-            let pts = (0..<n).map { (aspect * (Double($0) / Double(n - 1) * 1.8 - 0.9), abs(w[$0]) * 0.7 + 0.02) }
+            var pts: [(Double, Double)] = []
+            for i in 0..<n { pts.append((aspect * along(i), abs(w[i]) * 0.7 + 0.02)) }
             polyline(pts, bright: bright)
-            polyline(pts.map { ($0.0, -$0.1) }, bright: bright)
+            polyline(pts.map { p -> (Double, Double) in (p.0, -p.1) }, bright: bright)
         case 3: // Spectrum bars, from the centre line up and down
             for (i, v) in b.enumerated() {
-                let x = aspect * (Double(i) / Double(max(1, b.count - 1)) * 1.8 - 0.9)
-                let (p0, p1) = (px(x, -v * 0.8), px(x, v * 0.8))
+                let x: Double = aspect * (Double(i) / Double(max(1, b.count - 1)) * 1.8 - 0.9)
+                let p0 = px(x, -v * 0.8), p1 = px(x, v * 0.8)
                 line(p0.0, p0.1, p1.0, p1.1, color(along: Double(i) / Double(b.count), bright: 0.5 + 0.5 * v))
             }
         case 4: // Spokes
             for (i, v) in b.enumerated() {
-                let a = Double(i) / Double(b.count) * 2 * .pi + time * 0.3
-                let (p0, p1) = (px(cos(a) * 0.1, sin(a) * 0.1), px(cos(a) * (0.1 + v * 0.85), sin(a) * (0.1 + v * 0.85)))
+                let a: Double = Double(i) / Double(b.count) * 2 * .pi + time * 0.3
+                let len: Double = 0.1 + v * 0.85
+                let p0 = px(cos(a) * 0.1, sin(a) * 0.1), p1 = px(cos(a) * len, sin(a) * len)
                 line(p0.0, p0.1, p1.0, p1.1, color(along: Double(i) / Double(b.count), bright: 0.4 + 0.6 * v))
             }
         case 5: // Spiral
-            polyline((0..<n).map { i in
-                let t = Double(i) / Double(n), a = t * 6 * .pi + time, r = 0.05 + t * 0.8 + 0.08 * w[i]
+            polyline((0..<n).map { i -> (Double, Double) in
+                let t: Double = Double(i) / Double(n)
+                let a: Double = t * 6 * .pi + time
+                let r: Double = 0.05 + t * 0.8 + 0.08 * w[i]
                 return (cos(a) * r, sin(a) * r)
             }, bright: bright)
         case 6: // Lissajous: the waveform against itself a quarter of the way along
             let lag = n / 4
-            polyline((0..<(n - lag)).map { (w[$0] * 0.8, w[$0 + lag] * 0.8) }, bright: bright)
+            polyline((0..<(n - lag)).map { i -> (Double, Double) in (w[i] * 0.8, w[i + lag] * 0.8) }, bright: bright)
         case 7: // Sparks
             for i in stride(from: 0, to: n, by: 2) where abs(w[i]) > 0.05 {
-                let a = Double(i) / Double(n) * 2 * .pi + time * 0.7, r = abs(w[i]) * 0.9
+                let a: Double = Double(i) / Double(n) * 2 * .pi + time * 0.7
+                let r: Double = abs(w[i]) * 0.9
                 let p = px(cos(a) * r, sin(a) * r)
                 let c = color(along: Double(i) / Double(n), bright: 1)
                 for (dx, dy) in [(0, 0), (1, 0), (0, 1), (-1, 0), (0, -1)] { plot(Int(p.0) + dx, Int(p.1) + dy, c) }
             }
         case 8: // Cross: horizontal and vertical scopes
-            polyline((0..<n).map { (aspect * (Double($0) / Double(n - 1) * 1.8 - 0.9), w[$0] * 0.4) }, bright: bright)
-            polyline((0..<n).map { (w[$0] * 0.4, Double($0) / Double(n - 1) * 1.8 - 0.9) }, bright: bright)
+            let horizontal = scope(0.4)
+            polyline(horizontal, bright: bright)
+            polyline(horizontal.map { p -> (Double, Double) in (p.1, p.0 / aspect) }, bright: bright)
         case 9: // Rotor: a scope that turns
             let a = time * 0.8
-            polyline((0..<n).map { i in
-                let x = Double(i) / Double(n - 1) * 1.8 - 0.9, y = w[i] * 0.4
+            polyline((0..<n).map { i -> (Double, Double) in
+                let x = along(i), y = w[i] * 0.4
                 return ClassicEngine.rotate(x, y, a, scale: 1)
             }, bright: bright)
         case 10: // Rings: one circle per band group, radius by level
             let groups = 6
             for g in 0..<groups {
-                let slice = b.isEmpty ? [0] : Array(b[(g * b.count / groups)..<max(g * b.count / groups + 1, (g + 1) * b.count / groups)])
-                let v = slice.max() ?? 0, r = 0.1 + Double(g) * 0.13 + v * 0.06
-                polyline((0..<48).map { i in let a = Double(i) / 48 * 2 * .pi; return (cos(a) * r, sin(a) * r) },
+                let lo: Int = g * b.count / groups
+                let hi: Int = max(lo + 1, (g + 1) * b.count / groups)
+                let v: Double = b.isEmpty ? 0 : (b[lo..<min(hi, b.count)].max() ?? 0)
+                let r: Double = 0.1 + Double(g) * 0.13 + v * 0.06
+                polyline((0..<48).map { i -> (Double, Double) in let a = Double(i) / 48 * 2 * .pi; return (cos(a) * r, sin(a) * r) },
                          bright: 0.3 + 0.7 * v, closed: true)
             }
         default: // Twin Rings
             for side in [-1.0, 1.0] {
-                polyline((0..<n).map { i in
-                    let a = Double(i) / Double(n) * 2 * .pi, r = 0.3 + 0.18 * w[i]
-                    return (side * 0.45 * aspect + cos(a) * r, sin(a) * r)
+                let cx: Double = side * 0.45 * aspect
+                polyline((0..<n).map { i -> (Double, Double) in
+                    let a: Double = Double(i) / Double(n) * 2 * .pi, r: Double = 0.3 + 0.18 * w[i]
+                    return (cx + cos(a) * r, sin(a) * r)
                 }, bright: bright, closed: true)
             }
         }
